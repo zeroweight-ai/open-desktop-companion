@@ -36,4 +36,8 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 
 ## Community
 
-Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md). Bundled fonts retain their [SIL Open Font License and credits](ui/fonts/OFL-LICENSE.txt). External models and third-party software have separate terms.
+Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md).
+
+## License
+
+The original source code is available under the [MIT License](LICENSE). Bundled fonts retain their [SIL Open Font License and credits](ui/fonts/OFL-LICENSE.txt). External models and third-party software have separate terms.

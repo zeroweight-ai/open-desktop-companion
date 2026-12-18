@@ -12,6 +12,7 @@ const binary =
 for (const file of [
   "dist",
   "desktop",
+  "LICENSE",
   "node_modules/jose",
   "node_modules/mpg123-decoder",
   "node_modules/@wasm-audio-decoders/common",

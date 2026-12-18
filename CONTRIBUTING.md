@@ -41,3 +41,7 @@ Small fixes, accessibility improvements, test cases and documentation are welcom
 | Window, avatar or packaging | With full inputs, run `npm run smoke` and report your OS and architecture |
 
 If external inputs are unavailable, list the untested paths in your PR. CI runs the standalone suite. Paid provider checks are optional. Keep credentials, personal transcripts, recordings, models and generated packages out of commits and issue attachments. Include attribution and redistribution terms for new third-party files.
+
+## Licensing
+
+Submit original code under the project’s [MIT License](LICENSE). Identify any third-party material and include its license in the PR.
