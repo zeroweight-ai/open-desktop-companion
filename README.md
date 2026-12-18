@@ -1,8 +1,22 @@
-# Open Desktop Companion
+<h1><img src="docs/images/banner.png" width="100%" alt="ZeroWeight — Open Desktop Companion"></h1>
+
+<p align="center">
+  <a href="docs/VERIFICATION.md"><img src="docs/images/preview.svg" alt="Developer preview" height="28"></a>
+  <a href="package.json"><img src="docs/images/node.svg" alt="Node 22.12+" height="28"></a>
+  <a href="https://github.com/zeroweight-ai/open-desktop-companion/actions/workflows/ci.yml"><img src="docs/images/tests.svg" alt="CI tests" height="28"></a>
+  <a href="LICENSE"><img src="docs/images/license.svg" alt="MIT license" height="28"></a>
+</p>
+
+<p align="center">
+  <a href="docs/guide.md">User guide</a> ·
+  <a href="#start-contributing">Quick start</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/zeroweight-ai/open-desktop-companion/issues/new/choose">Open an issue</a>
+</p>
 
 ZeroWeight is an AI desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, hold the microphone to talk, or hide the chat window and continue hands-free. Each character keeps a separate conversation.
 
-**Developer preview** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The full app requires external avatar models, the VTubify engine and motion assets. These inputs and packaged builds are excluded from this repository.
+**Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The full app requires external avatar models, the VTubify engine and motion assets. These inputs and packaged builds are excluded from this repository.
 
 ## Start contributing
 
@@ -37,6 +51,12 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 ## Community
 
 Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md).
+
+### Star history
+
+[![GitHub stars by date, based on current stargazers](docs/images/stars.svg)](https://github.com/zeroweight-ai/open-desktop-companion/stargazers)
+
+<!-- Refresh with an authenticated GitHub CLI from the repository root using node scripts/stars.mjs. -->
 
 ## License
 

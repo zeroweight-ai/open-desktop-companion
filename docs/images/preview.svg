@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="161" height="28" viewBox="0 0 161 28">
+  <title>Developer preview</title>
+  <rect width="161" height="28" rx="6" fill="#262520" stroke="#645e51"/>
+  <path transform="translate(8 5) scale(.8)" d="M2 3h18v13H2z M8 20h6 M11 16v4 M2 7h18" fill="none" stroke="#ffc35a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="33" y="19" fill="#fffaf0" font-family="Arial,sans-serif" font-size="13" font-weight="bold">Developer preview</text>
+</svg>
