@@ -1,0 +1,702 @@
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  globalShortcut,
+  Menu,
+  Tray,
+  nativeImage,
+  screen,
+  powerMonitor,
+  session,
+  systemPreferences,
+} = require("electron");
+const fs = require("node:fs"),
+  path = require("node:path"),
+  agent = require("./agent.cjs");
+
+const { MotionWorker } = require("./motion.cjs");
+const motion = new MotionWorker((msg) => {
+  if (msg.kind !== "frames") send("motionStatus", msg.kind);
+  if (msg.kind === "ready") {
+    if (smoke) {
+      console.log("ONNX", msg.providers);
+      if (chatOK === "voice") finish();
+    }
+  } else if (msg.kind === "frames") send("motion", msg);
+  else
+    send(
+      "notice",
+      "CPU animation unavailable. Using audio level for lip sync.",
+    );
+});
+const smoke = process.argv.includes("--smoke");
+if (smoke)
+  app.setPath(
+    "userData",
+    fs.mkdtempSync(path.join(app.getPath("temp"), "zw-")),
+  );
+const home = app.getPath("userData");
+const file = path.join(home, "companion.json");
+let state = {
+  positions: {},
+  settings: { character: "yumi", asr: "Deepgram", tts: "Gemini" },
+  history: {},
+};
+if (!smoke && fs.existsSync(file)) {
+  try {
+    state = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    fs.renameSync(file, file + ".damaged-" + Date.now());
+  }
+}
+state.settings.hermes ??= true;
+let panel, avatar, tray, drag, quitting, media, radio;
+let probeId,
+  probeEnded = false;
+function smokeAudio(emit) {
+  return (v) => {
+    if (v.kind !== "open") return;
+    const pcm = Int16Array.from({ length: 72000 }, (_, i) =>
+      Math.round(8000 * Math.sin(i / 20) * Math.sin(i / 2300)),
+    );
+    const base = { lane: "out", id: v.id };
+    emit("radio", {
+      ...base,
+      event: "pcm",
+      offset: 0,
+      data: new Uint8Array(pcm.buffer),
+    });
+    emit("radio", { ...base, event: "done" });
+  };
+}
+let question;
+function promptAgent(kind, value, signal) {
+  if (signal.aborted || question) return false;
+  if (!panel.isVisible() || layout === "input") open();
+  return new Promise((resolve) => {
+    const token = crypto.randomUUID();
+    const finish = (reply) => {
+      signal.removeEventListener("abort", cancel);
+      question = null;
+      send("closeQuestion", token);
+      resolve(reply);
+    };
+    const cancel = () => finish(false);
+    question = { token, finish };
+    signal.addEventListener("abort", cancel, { once: true });
+    send("question", { kind, value, token });
+  });
+}
+function prepareAgent() {
+  if (smoke || !state.settings.hermes) agent.warm(home);
+  if (!smoke)
+    agent.configure(home, state.settings.hermes, state.settings.incognito);
+}
+function persist() {
+  if (smoke) return;
+  try {
+    fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 });
+    fs.renameSync(file + ".tmp", file);
+  } catch {
+    send("notice", "Unable to save local data.");
+  }
+}
+function send(...args) {
+  if (panel && !panel.isDestroyed()) panel.webContents.send("update", ...args);
+}
+function pose(...args) {
+  if (!avatar?.isDestroyed()) avatar.webContents.send("update", ...args);
+}
+const connections = require("./connections.cjs")(home, smoke);
+const { key, entry: ensure } = connections;
+const options = {
+  show: false,
+  webPreferences: {
+    preload: path.join(__dirname, "preload.cjs"),
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    backgroundThrottling: false,
+  },
+};
+function place(
+  display = screen.getAllDisplays().find((d) => d.id === state.last) ||
+    screen.getPrimaryDisplay(),
+) {
+  const { x, y, width, height } = display.workArea;
+  const bottomInset = layout === "full" && panel.isVisible() ? 136 : 0;
+  const p = state.positions[display.id] || {
+    x: x + width - 300,
+    y: y + height - 438,
+  };
+  avatar.setPosition(
+    Math.max(x, Math.min(x + width - 280, p.x)),
+    Math.max(y, Math.min(y + height - 414 - bottomInset, p.y)),
+  );
+}
+let layout = "full";
+function arrange(next = layout) {
+  const display = screen.getDisplayMatching(avatar.getBounds());
+  layout = next;
+  place(display);
+  const a = avatar.getBounds();
+  const d = display.workArea;
+  const compact = next === "input";
+  const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+  if (panel.isMaximized()) panel.unmaximize();
+  panel.setMinimumSize(compact ? 320 : 360, compact ? 70 : 440);
+  panel.setAlwaysOnTop(compact);
+  let bounds = d;
+  if (compact) {
+    const frame = panel.getBounds().height - panel.getContentBounds().height;
+    const width = Math.min(356, d.width),
+      height = 64 + frame;
+    const x = clamp(a.x + (a.width - width) / 2, d.x, d.x + d.width - width);
+    const y = clamp(a.y, d.y, d.y + d.height - a.height - height - 6);
+    avatar.setPosition(x + (width - a.width) / 2, y);
+    if (!avatar.isVisible()) avatar.showInactive();
+    bounds = { x, y: y + a.height + 6, width, height };
+  } else if (next === "small") {
+    const width = Math.min(444, d.width),
+      height = Math.min(688, d.height);
+    bounds = {
+      x: clamp(
+        a.x - width - 10 >= d.x ? a.x - width - 10 : a.x + a.width + 10,
+        d.x,
+        d.x + d.width - width,
+      ),
+      y: clamp(a.y + a.height - height, d.y, d.y + d.height - height),
+      width,
+      height,
+    };
+  }
+  panel.setBounds(bounds);
+  send("layout", layout);
+}
+function open(settings = false) {
+  prepareAgent();
+  if (layout === "input") arrange("small");
+  else if (!panel.isVisible()) arrange();
+  panel.show();
+  panel.focus();
+  send(settings ? "settings" : "focus");
+}
+function load() {
+  avatar.setIgnoreMouseEvents(true, { forward: true });
+  avatar.loadFile("dist/ui/avatar.html", {
+    search: state.settings.character + (smoke ? "&test" : ""),
+  });
+}
+let handsFree = false;
+const micLabels = {
+  connecting: "Connecting to speech recognition",
+  connected: "Speech recognition connected",
+  idle: "Listening locally · Speech recognition paused",
+  reconnecting: "Reconnecting to speech recognition",
+};
+function showMic(state) {
+  const label = micLabels[state];
+  pose("micState", label ? { state, label } : null);
+  tray?.setToolTip(label ? "ZeroWeight · " + label : "ZeroWeight");
+}
+function setHandsFree(enabled) {
+  if (handsFree === enabled) return;
+  handsFree = enabled;
+  if (!enabled) showMic(null);
+  tray?.setContextMenu(menu());
+}
+function hideChat() {
+  if (layout === "input") arrange("small");
+  media = null;
+  send("chatHidden");
+  if (!avatar.isVisible()) {
+    place();
+    avatar.showInactive();
+  }
+  panel.hide();
+}
+function sleep() {
+  setHandsFree(false);
+  motion.cancel();
+  connections.cancel();
+  media = null;
+  radio({ kind: "reset" });
+  agent.stop();
+  send("sleep");
+}
+function hide() {
+  sleep();
+  panel.hide();
+  avatar.hide();
+}
+function menu() {
+  return Menu.buildFromTemplate([
+    { label: "Open chat", click: () => open() },
+    { label: "Hide chat", click: hideChat },
+    ...(handsFree ? [{ label: "End hands-free", click: sleep }] : []),
+    { label: "Settings…", click: () => open(true) },
+    {
+      label: "Show companion",
+      click: () => {
+        place();
+        avatar.showInactive();
+      },
+    },
+    { label: "Hide", click: hide },
+    { type: "separator" },
+    { label: "Quit ZeroWeight", click: () => app.quit() },
+  ]);
+}
+ipcMain.handle("request", async ({ sender }, kind, v) => {
+  if (sender !== panel.webContents) return;
+  if (smoke && kind === "checkBounds") {
+    const b = panel.getBounds(),
+      a = avatar.getBounds();
+    const d = screen.getDisplayMatching(a).workArea;
+    console.log("Layout", v, b, d);
+    if (
+      panel.isFullScreen() ||
+      layout !== v ||
+      (v === "full" && Object.keys(d).some((k) => Math.abs(b[k] - d[k]) > 2)) ||
+      (v === "small" && b.width > 444) ||
+      (v === "input" &&
+        (b.y < a.y + a.height || b.y + b.height > d.y + d.height))
+    )
+      throw Error("Window bounds: " + v);
+    return;
+  }
+  if (smoke && kind === "preview" && !app.isPackaged) {
+    await new Promise((r) => setTimeout(r, 120));
+    const img = await panel.webContents.capturePage();
+    fs.writeFileSync(
+      ".build/" +
+        (v === "chat"
+          ? "empty"
+          : ["keys", "tts"].includes(v)
+            ? v
+            : "settings") +
+        ".png",
+      img.resize({ width: panel.getSize()[0] }).toPNG(),
+    );
+    return;
+  }
+  if (kind === "init") {
+    const status = await connections.action("status");
+    // Older profiles also persisted the implicit Cartesia default on avatar moves.
+    if (
+      !state.settings.tts ||
+      (state.settings.tts === "Cartesia" &&
+        !state.settings.methods?.tts &&
+        !status.keys.includes("Cartesia") &&
+        !state.settings.voices?.Cartesia)
+    )
+      state.settings.tts = "Gemini";
+    return {
+      ...state,
+      layout,
+      smoke,
+      connections: status,
+      avatarVisible: avatar.isVisible(),
+      motionStatus: motion.meta ? "ready" : motion.child ? "loading" : "error",
+    };
+  }
+  if (kind === "connection") return connections.action(v.kind, v.provider);
+  if (kind === "save") {
+    if (!["yumi", "mizune"].includes(v.settings.character)) return false;
+    if (smoke) return !Object.values(v.keys).some((key) => key.includes("•"));
+    try {
+      for (const [name, value] of Object.entries(v.keys)) {
+        if (value === "") await ensure(name).deleteCredential();
+        else if (value) await ensure(name).setPassword(value);
+      }
+      const old = state.settings.character;
+      if (
+        state.settings.hermes !== v.settings.hermes ||
+        state.settings.incognito !== v.settings.incognito
+      )
+        agent.stop();
+      if (!state.settings.incognito && v.settings.incognito)
+        agent.configure(home, false);
+      state.settings = v.settings;
+      prepareAgent();
+      persist();
+      if (old !== state.settings.character) load();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (
+    !smoke &&
+    panel.isVisible() &&
+    kind === "permission" &&
+    ["camera", "microphone"].includes(v)
+  ) {
+    const ok =
+      process.platform !== "darwin" ||
+      (await systemPreferences.askForMediaAccess(v));
+    if (ok && panel.isVisible())
+      media = {
+        kind: v === "camera" ? "video" : "audio",
+        until: Date.now() + 5000,
+      };
+    return ok;
+  }
+});
+ipcMain.on("event", ({ sender }, kind, v) => {
+  if (sender === avatar.webContents) {
+    const p =
+      kind === "down" || kind === "drag" ? screen.getCursorScreenPoint() : null;
+    if (kind === "hit" && !drag)
+      avatar.setIgnoreMouseEvents(!v, { forward: true });
+    if (kind === "down") drag = { p, a: avatar.getBounds() };
+    if (kind === "drag" && drag) {
+      const dx = p.x - drag.p.x,
+        dy = p.y - drag.p.y;
+      if (drag.moved || Math.hypot(dx, dy) > 5) {
+        drag.moved = true;
+        avatar.setPosition(drag.a.x + dx, drag.a.y + dy);
+      }
+    }
+    if (kind === "up" && drag) {
+      if (drag.moved) {
+        const a = avatar.getBounds(),
+          d = screen.getDisplayMatching(a);
+        state.positions[d.id] = { x: a.x, y: a.y };
+        state.last = d.id;
+        place(d);
+        if (layout === "input" && panel.isVisible()) arrange();
+        persist();
+      } else open();
+      drag = null;
+    }
+    if (kind === "menu") menu().popup();
+    if (kind === "broken")
+      send("notice", "Avatar unavailable. Check WebGL2 and model files.");
+    if (kind === "rendered" && smoke) verify(v);
+    if (kind === "animated" && smoke && chatOK === "animating") {
+      console.log("ONNX poses rendered", v);
+      chatOK = "animated";
+      finish();
+    }
+    return;
+  }
+  if (sender !== panel.webContents) return;
+  if (smoke && kind === "probeAudio") {
+    probeId = v;
+    radio({ lane: "out", id: v, kind: "open" });
+  }
+  if (smoke && kind === "radio" && probeId && v.id === probeId) {
+    if (v.kind === "played") radio(v);
+    if (v.kind === "close") {
+      radio(v);
+      probeEnded = true;
+      console.log("Disk playback completed");
+      finish();
+    }
+  }
+  if (kind === "answer" && question && v.token === question.token)
+    question.finish(v.reply);
+  if (kind === "handsFree" && (!v || panel.isVisible()))
+    setHandsFree(v === true);
+  if (kind === "micState" && handsFree && Object.hasOwn(micLabels, v))
+    showMic(v);
+  if (kind === "layout") {
+    if (v === "hidden") hideChat();
+    else if (["full", "small", "input"].includes(v)) arrange(v);
+  }
+  if (kind === "motion" && avatar.isVisible()) motion.push(v);
+  if (kind === "pose") pose(kind, v);
+  if (kind === "history" && ["yumi", "mizune"].includes(v.name)) {
+    state.history[v.name] = v.rows;
+    persist();
+  }
+  if (kind === "agent" && (panel.isVisible() || handsFree))
+    agent.run(
+      {
+        ...v,
+        hermes: state.settings.hermes,
+        private: !!state.settings.incognito,
+        provider: state.settings.llm || "OpenAI",
+        method: state.settings.methods?.llm,
+        model: state.settings.model,
+      },
+      home,
+      key,
+      send,
+      smoke,
+      promptAgent,
+    );
+  if (kind === "cancel") agent.stop();
+  if (kind === "avatarVisible") {
+    if (v) {
+      place();
+      avatar.showInactive();
+    } else avatar.hide();
+  }
+  if (
+    kind === "radio" &&
+    !smoke &&
+    (panel.isVisible() ||
+      handsFree ||
+      v.kind === "close" ||
+      v.kind === "played")
+  ) {
+    const role = v.lane === "mic" ? "asr" : "tts";
+    if (role === "tts" && v.kind === "open" && v.preview) {
+      if (
+        ![
+          "Gemini",
+          "Cartesia",
+          "ElevenLabs",
+          "Deepgram",
+          "OpenRouter",
+        ].includes(v.provider)
+      )
+        return;
+      radio(v);
+      return;
+    }
+    radio({
+      ...v,
+      testKey: undefined,
+      provider: state.settings[role],
+      method: state.settings.methods?.[role],
+    });
+  }
+  if (kind === "hide") hide();
+  if (kind === "layoutsChecked" && smoke) layoutsChecked.resolve();
+  if (kind === "smoke" && smoke) {
+    chatOK = v;
+    finish();
+  }
+});
+let chatOK = false,
+  models = 0;
+const layoutsChecked = Promise.withResolvers();
+async function verify([name, count, total, point]) {
+  // Moving the avatar window during the synthetic pointer probe resets hover.
+  await layoutsChecked.promise;
+  const web = avatar.webContents;
+  const move = async (x, y) => {
+    web.sendInputEvent({ type: "mouseMove", x, y });
+    await new Promise((r) => setTimeout(r, 280));
+    return web.executeJavaScript(
+      "document.querySelector('canvas').dataset.hit",
+    );
+  };
+  const inside = await move(...point),
+    outside = await move(1, 1);
+  console.log("Alpha test", inside, outside);
+  if (inside !== "true" || outside !== "false") return app.exit(1);
+  console.log("WebGL", name, count, total);
+  if (!count || count >= total) return app.exit(1);
+  models++;
+  if (models === 1) {
+    state.settings.character = "mizune";
+    load();
+  } else finish();
+}
+async function finish() {
+  if (models === 2 && chatOK) {
+    if (chatOK === "typed") {
+      send("checkVisibility");
+      return;
+    }
+    if (chatOK === "voice") {
+      if (!motion.meta) return;
+      chatOK = "animating";
+      if (!handsFree || panel.isVisible() || !avatar.isVisible())
+        return app.exit(1);
+      const readBadge = () =>
+        avatar.webContents.executeJavaScript(
+          "document.querySelector('#mic').getClientRects().length ? document.querySelector('#mic').dataset.state : null",
+        );
+      for (const state of [
+        "connecting",
+        "connected",
+        "idle",
+        "reconnecting",
+        "connected",
+      ]) {
+        if (state !== "connecting") showMic(state);
+        if ((await readBadge()) !== state)
+          throw Error("Missing microphone badge: " + state);
+      }
+      console.log("Hidden chat microphone states OK");
+      send("motionProbe");
+      return;
+    }
+    if (chatOK !== "animated" || !probeEnded) return;
+    setHandsFree(false);
+    if (
+      await avatar.webContents.executeJavaScript(
+        "document.querySelector('#mic').getClientRects().length",
+      )
+    )
+      throw Error("Microphone badge still visible");
+    open();
+    if (!app.isPackaged) {
+      for (const [win, id] of [
+        [avatar, "avatar"],
+        [panel, "chat"],
+      ]) {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(
+          ".build/" + id + ".png",
+          img.resize({ width: win.getSize()[0] }).toPNG(),
+        );
+      }
+    }
+    const samples = app
+      .getAppMetrics()
+      .map((m) => [m.type, m.memory.workingSetSize]);
+    if (process.platform === "darwin" && agent.pid()) {
+      const rss = Number(
+        require("node:child_process")
+          .execFileSync("/bin/ps", ["-o", "rss=", "-p", String(agent.pid())])
+          .toString()
+          .trim(),
+      );
+      samples.push(["Python", rss]);
+      if (motion.child?.pid)
+        samples.push([
+          "Motion",
+          Number(
+            require("node:child_process")
+              .execFileSync("/bin/ps", [
+                "-o",
+                "rss=",
+                "-p",
+                String(motion.child.pid),
+              ])
+              .toString()
+              .trim(),
+          ),
+        ]);
+    }
+    console.log("Chat streaming OK", samples);
+    app.quit();
+  }
+}
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  quitting = true;
+  connections.cancel();
+  agent.quit();
+  motion.quit();
+  if (radio) {
+    event.preventDefault();
+    radio({ kind: "reset" }).finally(() => app.quit());
+  }
+});
+app.on("activate", () => {
+  if (panel) open();
+});
+if (!smoke && !app.requestSingleInstanceLock()) app.quit();
+else
+  app.whenReady().then(() => {
+    radio = require("./playback.cjs")(
+      path.join(home, "temporary-speech"),
+      send,
+      smoke ? smokeAudio : (emit) => require("./speech.cjs")(key, emit),
+    );
+    motion.warm();
+    session.defaultSession.setPermissionRequestHandler((web, p, cb, d) => {
+      const ok =
+        web === panel.webContents &&
+        panel.isVisible() &&
+        p === "media" &&
+        media?.until > Date.now() &&
+        d.mediaTypes?.length === 1 &&
+        d.mediaTypes[0] === media.kind;
+      media = null;
+      cb(!!ok);
+    });
+    app.on("web-contents-created", (_, web) => {
+      web.setWindowOpenHandler(() => ({ action: "deny" }));
+      web.on("will-navigate", (e) => e.preventDefault());
+      if (smoke) web.on("console-message", (e) => console.log(e.message));
+    });
+    avatar = new BrowserWindow({
+      ...options,
+      width: 280,
+      height: 414,
+      transparent: true,
+      frame: false,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      resizable: false,
+      skipTaskbar: true,
+    });
+    panel = new BrowserWindow({
+      ...options,
+      width: 444,
+      height: 688,
+      fullscreenable: false,
+      minWidth: 360,
+      minHeight: 470,
+      title: "ZeroWeight",
+      icon: path.join(__dirname, "../dist/ui/app-icon.png"),
+      backgroundColor: "#f6f3ec",
+      autoHideMenuBar: true,
+    });
+    place();
+    load();
+    avatar.showInactive();
+    panel.loadFile("dist/ui/index.html");
+    panel.once("ready-to-show", () => open());
+    for (const event of ["show", "hide"])
+      panel.on(event, () => {
+        if (!quitting && layout === "full") place();
+      });
+    panel.on("close", (e) => {
+      if (!quitting) {
+        e.preventDefault();
+        sleep();
+        panel.hide();
+      }
+    });
+    panel.webContents.on("render-process-gone", () => {
+      setHandsFree(false);
+      agent.stop();
+      motion.cancel();
+      radio({ kind: "reset" });
+      if (!quitting) panel.reload();
+    });
+    for (const event of ["hide", "show"])
+      avatar.on(event, () => {
+        const visible = event === "show";
+        if (!visible) motion.cancel();
+        pose("visible", visible);
+        send("avatarVisible", visible);
+      });
+
+    const logo = nativeImage.createFromPath(
+      path.join(__dirname, "../dist/ui/app-icon.png"),
+    );
+    app.dock?.setIcon(logo);
+    tray = new Tray(logo.resize({ width: 18, height: 18 }));
+    tray.setToolTip("ZeroWeight");
+    tray.setContextMenu(menu());
+    if (
+      !smoke &&
+      !globalShortcut.register("CommandOrControl+Shift+Space", () => open())
+    )
+      panel.webContents.once("did-finish-load", () =>
+        send("notice", "Shortcut in use. Open chat from the tray."),
+      );
+    app.on("second-instance", () => open());
+    for (const ev of ["display-removed", "display-metrics-changed"])
+      screen.on(ev, () => {
+        place();
+        if (panel.isVisible()) {
+          arrange();
+        }
+      });
+    for (const ev of ["suspend", "lock-screen", "user-did-resign-active"])
+      powerMonitor.on(ev, sleep);
+    if (smoke) setTimeout(() => app.exit(1), 50000);
+  });

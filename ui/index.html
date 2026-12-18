@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'"
+    />
+    <title>ZeroWeight</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <img class="brand" src="mark.png" alt="" />
+      <div>
+        <strong>ZeroWeight</strong
+        ><small><span id="name"></span> · <span id="status"></span></small>
+      </div>
+      <span class="grow"></span
+      ><button
+        id="stop"
+        class="icon"
+        title="Stop playback and listening"
+        aria-label="Stop playback and listening"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M6 6h12v12H6z" />
+        </svg></button
+      ><button id="settings" title="Settings" aria-label="Settings">⚙</button>
+    </header>
+    <nav>
+      <div class="switch">
+        <button id="text" aria-pressed="true">Text</button
+        ><button id="talk">Talk</button>
+      </div>
+      <span class="grow"></span>
+      <select id="layout" aria-label="Chat layout" title="Chat layout">
+        <option value="full">Full window</option>
+        <option value="small">Small chat</option>
+        <option value="input">Input only</option>
+        <option value="hidden">Hide chat</option></select
+      ><button
+        id="speaker"
+        class="icon"
+        title="Hide avatar"
+        aria-label="Hide avatar"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path
+            d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 5 0 0 1 16 0v2"
+          />
+        </svg></button
+      ><button id="camera" class="icon" title="Camera" aria-label="Camera">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path
+            d="M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0"
+          />
+        </svg>
+      </button>
+    </nav>
+    <div id="private" hidden>Private session · History stays in memory</div>
+    <section id="eyes" hidden>
+      <video muted autoplay playsinline></video><span>Camera on</span
+      ><button id="photo">Attach next</button
+      ><button id="off">Stop camera</button>
+    </section>
+    <main id="log" aria-label="Conversation" tabindex="0"></main>
+    <footer>
+      <div id="notice" role="alert"></div>
+      <div id="live" aria-live="polite"></div>
+      <div id="drafts"></div>
+      <div id="voice" hidden>
+        <small id="route"></small>
+        <div class="line">
+          <button
+            id="hold"
+            class="icon"
+            title="Hold to talk"
+            aria-label="Hold to talk"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M9 6a3 3 0 1 1 6 0v5a3 3 0 1 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"
+              />
+            </svg></button
+          ><button
+            id="hands"
+            class="icon"
+            title="Start hands-free"
+            aria-label="Start hands-free"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4" />
+            </svg></button
+          ><button
+            id="mute"
+            class="icon"
+            title="Mute microphone"
+            aria-label="Mute microphone"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M3 3l18 18M9 5a3 3 0 0 1 6 1v5M5 10v1a7 7 0 0 0 12 5M19 12v-2M12 18v4M9 22h6"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="composer">
+        <button
+          id="restore"
+          class="icon"
+          title="Open small chat"
+          aria-label="Open small chat"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6" />
+          </svg>
+        </button>
+        <textarea
+          id="input"
+          maxlength="8000"
+          placeholder="Message Yumi…"
+          rows="2"
+          aria-label="Message"
+        ></textarea
+        ><button class="primary" id="send" aria-label="Send message">↑</button>
+      </div>
+      <small id="hint">Enter to send · Shift + Enter for a new line</small>
+    </footer>
+    <dialog id="vision">
+      <h2>Share a view</h2>
+      <p>
+        <span id="visionProvider"></span> receives one fresh photo with your
+        next message. While chatting, use Attach next for each photo. Sent
+        images can’t be recalled. Usage may cost money.
+      </p>
+      <button id="once">Look once</button>
+      <button id="session">While chatting</button>
+      <button id="back">Cancel</button>
+    </dialog>
+    <dialog id="agentPrompt" aria-labelledby="questionTitle">
+      <form id="questionForm">
+        <h2 id="questionTitle"></h2>
+        <div id="questions"></div>
+        <div class="line">
+          <button id="decline" type="button" autofocus>Cancel</button>
+          <button class="primary" id="answer" type="submit"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="prefs" aria-labelledby="prefTitle">
+      <form id="form">
+        <div class="prefTop">
+          <div class="line">
+            <img class="brand" src="mark.png" alt="" />
+            <h2 id="prefTitle">Settings</h2>
+            <span class="grow"></span
+            ><button id="cancel" type="button" aria-label="Close">×</button>
+          </div>
+          <div id="pending" hidden>
+            <small id="reason"></small>
+            <div id="preview"></div>
+          </div>
+          <div id="tabs" class="switch">
+            <button type="button" data-tab="llm">LLM</button
+            ><button type="button" data-tab="tts">TTS</button
+            ><button type="button" data-tab="asr">ASR</button
+            ><button type="button" data-tab="keys">API Keys</button
+            ><button type="button" data-tab="other">General</button>
+          </div>
+        </div>
+        <div id="prefBody">
+          <section id="service">
+            <div class="line">
+              <h3 id="role"></h3>
+              <span class="grow"></span><small id="badge"></small>
+            </div>
+            <label>Provider<select id="provider"></select></label>
+            <div class="switch" id="method">
+              <button id="account" type="button">Subscription</button
+              ><button type="button" id="api">API key</button>
+            </div>
+            <div id="credentials">
+              <label id="keyLabel"
+                >API key<input
+                  id="secret"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  maxlength="1024"
+              /></label>
+              <small>Shared across features. Clear and save to delete.</small>
+            </div>
+            <div id="browser">
+              <p id="explain"></p>
+              <button type="button" id="connect"></button>
+            </div>
+            <label id="modelLabel">Model<select id="model"></select></label>
+            <label id="voiceLabel"
+              >Voice ID<input id="voiceId" maxlength="80"
+            /></label>
+            <div id="testArea" hidden>
+              <button id="testVoice" type="button">
+                ▶ Test connection &amp; play sample
+              </button>
+              <small role="status" id="testResult"></small>
+              <small id="motionStatus"></small>
+            </div>
+            <p id="description"></p>
+          </section>
+          <section id="keyStore" hidden>
+            <h3>API Keys</h3>
+            <p>
+              Each provider uses one key across all features. Clear a field and
+              save to delete its key everywhere.
+            </p>
+            <div id="keyList"></div>
+          </section>
+          <section id="general" hidden>
+            <h3>Companion</h3>
+            <label
+              >Character<select id="character">
+                <option value="yumi">Yumi</option>
+                <option value="mizune">Mizune</option>
+              </select></label
+            >
+            <label
+              ><input type="checkbox" id="patient" />Allow longer pauses</label
+            >
+            <h3>Hermes Agent</h3>
+            <label
+              ><input type="checkbox" role="switch" id="hermes" checked />Enable
+              tools and autonomous tasks</label
+            >
+            <p>
+              Text and Talk can run commands, access files and use online
+              services. Tool results can go to your chat provider. Switch off
+              for chat only.
+            </p>
+            <h3>Privacy</h3>
+            <label
+              ><input type="checkbox" id="incognito" />Private session</label
+            >
+            <p>
+              Starts a new chat with temporary Hermes storage. Files and
+              external actions can still persist.
+            </p>
+            <button id="clear" type="button">Delete current history</button>
+          </section>
+        </div>
+        <div class="prefFoot">
+          <small id="cost"
+            >Providers may charge for usage, including canceled requests.</small
+          >
+          <p id="error" role="alert"></p>
+          <button id="apply" class="primary">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="panel.mjs"></script>
+  </body>
+</html>
