@@ -10,6 +10,10 @@ function radio(a, kind, data) {
     ...(kind === "open" ? a.config : {}),
   });
 }
+function firstSentence(text) {
+  if (/[<{`]|https?:\/\//.test(text)) return;
+  return text.match(/^[\s\S]*?(?:[!?。！？]+|[a-z]{2,}\.(?=\s|$))\s*/i)?.[0];
+}
 const idleMs = 30000;
 const loaded = new WeakSet();
 export async function captureNode(ctx, manual) {
@@ -33,12 +37,53 @@ export class AudioSession {
     this.ui = ui;
     this.pauses = new PauseModel();
   }
+  // A separate provider stream per message lets even finish-only engines
+  // speak a tool notice before the agent returns. Keep queued rows live.
+  split = new WeakMap();
+  reply(row, final = false) {
+    if (!row.text || this.out?.report) return;
+    const queued = this.queue.find((item) => item.row === row);
+    if (queued) {
+      queued.final = final;
+      return;
+    }
+    const offset = this.split.get(row) || 0;
+    const text = row.text.slice(offset);
+    if (!text.trim()) return;
+    if (this.out?.finished) {
+      this.queue.push({ row, final });
+      return;
+    }
+    if (!this.out) this.begin();
+    this.out.cue = offset ? undefined : row.cue;
+    this.out.progress = row.progress;
+    // Finish the first sentence immediately on providers that buffer writes.
+    // The remainder uses one stream, even for a long multi-sentence message.
+    if (
+      !offset &&
+      !final &&
+      ["OpenRouter", "Deepgram", "ElevenLabs"].includes(
+        this.out.config.provider,
+      )
+    ) {
+      const chunk = firstSentence(text);
+      if (!chunk) return;
+      this.split.set(row, chunk.length);
+      this.feed(chunk, true);
+      if (text.slice(chunk.length).trim()) this.queue.push({ row, final });
+      return;
+    }
+    this.feed(text, final);
+  }
+  queue = [];
   stopOutput(result = "stopped", detail = "") {
+    if (result !== "done") this.queue.length = 0;
     const a = this.out;
     this.out = null;
     if (a) {
-      radio(a, "close");
+      if (!a.local) radio(a, "close");
       a.motion?.close();
+      clearTimeout(a.ackTimer);
       clearTimeout(a.timer);
       clearTimeout(a.deadline);
       cancelAnimationFrame(a.raf);
@@ -57,18 +102,42 @@ export class AudioSession {
         else a.report(result, detail);
       }
     }
+    if (result === "done" && this.queue.length) {
+      const next = this.queue.shift();
+      this.reply(next.row, next.final);
+    }
   }
   failOutput(message) {
     const test = this.out?.report;
     this.stopOutput("error", message);
-    if (!test) this.ui.notice(message);
+    if (!test) {
+      this.ui.failed?.();
+      this.ui.notice(message);
+    }
   }
   testVoice(options, report) {
     this.begin(options, report);
     this.feed("Hi! This is how I sound in ZeroWeight.", true);
   }
-  begin(options, report) {
-    this.stopOutput();
+  // Only the nonverbal cue may precede a committed transcript. Never open
+  // a provider stream, send a draft, or run the agent from this path.
+  prepareAck(mic) {
+    if (!mic.last || this.out || this.ui.busy() || !this.ui.canAcknowledge?.())
+      return;
+    this.begin(undefined, undefined, true);
+    this.acknowledge(mic.last);
+  }
+  startReply(lastVoice, acknowledge) {
+    if (this.out?.local && this.out.lastVoice === lastVoice) {
+      this.out.local = false;
+      radio(this.out, "open");
+      return;
+    }
+    this.begin();
+    if (acknowledge) this.acknowledge(lastVoice);
+  }
+  begin(options, report, local = false) {
+    if (this.out) this.stopOutput();
     const { tts, voices } = options || this.ui.settings();
     const mic = this.mic;
     const ctx =
@@ -77,6 +146,7 @@ export class AudioSession {
     const a = (this.out = {
       id: crypto.randomUUID(),
       lane: "out",
+      local,
       config: { provider: tts, voice: voices?.[tts] },
       report,
       ctx,
@@ -106,9 +176,20 @@ export class AudioSession {
       while (a.start && a.words.length && a.words[0].start <= time - a.start) {
         this.ui.caption(a.words.shift().word);
       }
+      if (
+        a.ack &&
+        !a.heardAck &&
+        time >= a.ack.start &&
+        time < a.ack.end &&
+        value
+      ) {
+        a.heardAck = true;
+        this.ui.mark("acknowledgment", a.lastVoice);
+      }
       if (time >= a.start && value && !a.started) {
+        this.ui.react?.(a.cue);
         a.started = true;
-        this.ui.mark("playback");
+        this.ui.mark(a.progress ? "progress" : "playback");
         a.report?.("playing");
       }
       const frame = a.motion?.at(time);
@@ -134,17 +215,67 @@ export class AudioSession {
         method: options.method,
         testKey: options.testKey,
       });
-    } else radio(a, "open");
+    } else if (!local) radio(a, "open");
+  }
+  // A short, locally voiced closed-mouth "mm-hm" covers network latency.
+  // Send it through the same gain, analyser and echo reference as speech.
+  acknowledge(lastVoice) {
+    const a = this.out;
+    if (!a || !lastVoice) return;
+    a.lastVoice = lastVoice;
+    a.ackTimer = setTimeout(
+      () => {
+        if (
+          a !== this.out ||
+          a.start ||
+          (this.mic?.speaking && !this.mic.released)
+        )
+          return;
+        const ctx = a.ctx;
+        const rate = 24000;
+        const buffer = ctx.createBuffer(1, rate * 0.34, rate);
+        const pcm = buffer.getChannelData(0);
+        let phase = 0;
+        for (let i = 0; i < pcm.length; i++) {
+          const t = i / rate;
+          const pitch = 188 - 28 * Math.sin(16 * t) + 32 * t;
+          phase += (2 * Math.PI * pitch) / rate;
+          const envelope =
+            Math.sin((Math.PI * t) / 0.34) ** 0.8 *
+            (1 - 0.88 * Math.exp(-(((t - 0.145) / 0.029) ** 2)));
+          pcm[i] =
+            envelope *
+            (0.105 * Math.sin(phase) +
+              0.04 * Math.sin(2 * phase) +
+              0.015 * Math.sin(3 * phase) +
+              0.009 * Math.sin(6 * phase));
+        }
+        const node = ctx.createBufferSource();
+        node.buffer = buffer;
+        const gain = ctx.createGain();
+        node.connect(gain);
+        gain.connect(a.gain);
+        a.nodes.add(node);
+        node.onended = () => a.nodes.delete(node);
+        const start = ctx.currentTime + 0.012;
+        a.ack = { start, end: start + buffer.duration, gain };
+        a.until = a.ack.end + 0.04;
+        node.start(start);
+      },
+      Math.max(0, 480 - (performance.now() - lastVoice)),
+    );
   }
   feed(text, final = false) {
     const a = this.out;
     if (!a || a.finished) return;
-    const rest = text.slice(a.sent);
-    if (!final && !/[!?。]\s$|[a-z]{4,}\.\s$/i.test(rest)) return;
-    if (!final && rest.length < 24) return;
+    let rest = text.slice(a.sent);
+    if (!final) {
+      rest = firstSentence(rest);
+      if (!rest || (a.sent && rest.length < 24)) return;
+    }
     const clean = spoken(rest);
-    if (!final && /[<{`]/.test(rest)) return;
-    a.sent = text.length;
+
+    a.sent += rest.length;
     if (clean || final) {
       this.ui.mark("synthesis");
       radio(a, final ? "finish" : "write", clean + " ");
@@ -190,7 +321,15 @@ export class AudioSession {
       const node = ctx.createBufferSource();
       node.buffer = buf;
       node.connect(a.gain);
-      if (!a.start) this.ui.mark("pcm");
+      if (!a.start) {
+        this.ui.mark("pcm");
+        if (a.ack && a.until > ctx.currentTime) {
+          // Let the first answer take priority even mid-acknowledgment.
+          a.ack.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.006);
+          a.ack.end = Math.min(a.ack.end, ctx.currentTime + 0.035);
+          a.until = 0;
+        }
+      }
       const when =
         a.until >= ctx.currentTime && a.until
           ? a.until
@@ -302,6 +441,7 @@ export class AudioSession {
         return;
       }
       radio(a, "close");
+      if (this.out?.local) this.stopOutput();
       a.id = null;
       a.speaking = false;
       clearTimeout(a.timer);
@@ -329,6 +469,7 @@ export class AudioSession {
     if (!speech) a.speaking = false;
     if (a.level >= threshold || a.speaking) {
       if (!a.speaking) {
+        if (this.out?.local) this.stopOutput();
         a.speaking = true;
         this.ui.mark("onset");
         if (a.last && a.t.text) this.pauses.observe(performance.now() - a.last);
@@ -364,6 +505,7 @@ export class AudioSession {
     this.flush(a);
     this.disconnect(a);
     radio(a, "finish");
+    if (interruption(a.t.text) !== "stop") this.prepareAck(a);
     this.ui.listening(false);
     this.ui.live("Finalizing…");
     if (a.t.parts.length && !a.t.partial && performance.now() - a.last > 300)
@@ -393,6 +535,7 @@ export class AudioSession {
   closeMic(preserve = true) {
     const a = this.mic;
     if (!a) return;
+    if (preserve && this.out?.local) this.stopOutput();
     this.mic = null;
     clearTimeout(a.timer);
     clearTimeout(a.deadline);
@@ -415,7 +558,7 @@ export class AudioSession {
     if (a.config.manual) this.closeMic(false);
     this.ui.live("");
     this.duck(false);
-    this.ui.submit(text, "voice");
+    this.ui.submit(text, "voice", false, a.last);
   }
   asr(m) {
     const a = this.mic;
@@ -437,7 +580,9 @@ export class AudioSession {
     }
     this.ui.live(text);
     const action = interruption(text);
-    if (this.out || this.ui.busy()) {
+    if (this.out?.local && (action === "stop" || m.event === "resume"))
+      this.stopOutput();
+    if ((this.out && !this.out.local) || this.ui.busy()) {
       if (action === "cue") {
         this.duck(false);
         if (["end", "final"].includes(m.event)) {
@@ -455,6 +600,13 @@ export class AudioSession {
       }
       return;
     }
+    if (
+      m.event === "likely" &&
+      !a.config.manual &&
+      action === "take" &&
+      this.pauses.delay(text, this.ui.settings().patient) <= 800
+    )
+      this.prepareAck(a);
     if (!text || !["end", "final"].includes(m.event)) return;
     this.ui.mark("stable");
     if (a.config.manual) {

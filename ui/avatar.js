@@ -1,6 +1,8 @@
 import { readOac } from "@vtubify/format";
 import { Avatar } from "@vtubify/runtime";
 import { AvatarView } from "@vtubify/renderer-webgl";
+import { reaction } from "./reactions.mjs";
+let cue, cueStart;
 const canvas = document.querySelector("canvas"),
   bridge = window.zw;
 const name =
@@ -19,7 +21,13 @@ bridge.on((kind, value) => {
     badge.dataset.state = value?.state || "";
     badge.setAttribute("aria-label", value?.label || "");
   }
-  if (kind === "pose") pose = value;
+  if (kind === "pose") {
+    if (value.cue?.id !== pose.cue?.id) {
+      cue = value.cue;
+      cueStart = performance.now();
+    }
+    pose = value;
+  }
   if (kind === "visible") visible = value;
 });
 canvas.onpointermove = (e) => {
@@ -67,7 +75,7 @@ async function start() {
     if (
       !visible ||
       now - last <
-        (pose.motion || weight || pose.mouth || pose.listening ? 30 : 64)
+        (cue || pose.motion || weight || pose.mouth || pose.listening ? 30 : 64)
     )
       return;
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -106,6 +114,14 @@ async function start() {
     } else {
       lastMotion = null;
       view.options.pan = [0, 0];
+    }
+    if (cue) {
+      const offsets = reaction(cue, now - cueStart, cue.strength);
+      if (!offsets && now >= cueStart) cue = null;
+      for (const [id, delta] of Object.entries(offsets || {})) {
+        const index = avatar.parameterIndex(id);
+        if (index >= 0) avatar.setParameter(id, avatar.inputs[index] + delta);
+      }
     }
     const steps = Math.max(1, Math.ceil(dt * 60));
     for (let i = 0; i < steps; i++) avatar.update(dt / steps);

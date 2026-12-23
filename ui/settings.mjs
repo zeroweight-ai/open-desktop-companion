@@ -244,7 +244,8 @@ export function setup({ state, current, apply, audio }) {
     edit = structuredClone(current());
     edit.voices ??= {};
     $("character").value = edit.character;
-    for (const k of ["patient", "incognito", "hermes"])
+    $("expression").value = edit.expression;
+    for (const k of ["patient", "incognito", "hermes", "acknowledge"])
       $(k).checked = !!edit[k];
     $("pending").hidden = !message;
     $("reason").textContent = "Connect a chat provider to send";
@@ -348,7 +349,9 @@ export function setup({ state, current, apply, audio }) {
       }
     }
     edit.character = $("character").value;
-    for (const k of ["patient", "incognito", "hermes"]) edit[k] = $(k).checked;
+    edit.expression = $("expression").value;
+    for (const k of ["patient", "incognito", "hermes", "acknowledge"])
+      edit[k] = $(k).checked;
     for (const [p, voice] of Object.entries(voiceDefaults))
       edit.voices[p] ||= voice;
     if (

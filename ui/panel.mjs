@@ -1,4 +1,4 @@
-import { Conversation } from "./core.mjs";
+import { Conversation, Updates } from "./core.mjs";
 import { AudioSession, captureNode } from "./audio.mjs";
 const $ = (id) => document.getElementById(id),
   bridge = window.zw;
@@ -7,6 +7,8 @@ import { setup } from "./settings.mjs";
 const c = new Conversation();
 state.settings.llm ??= "OpenAI";
 state.settings.methods ??= {};
+state.settings.expression ??= "1";
+state.settings.acknowledge ??= true;
 
 function motionStatus(kind) {
   $("motionStatus").textContent =
@@ -22,6 +24,9 @@ let s = state.settings,
   mode = "text",
   mouth = 0,
   motionFrame,
+  cue,
+  speakTurn = false,
+  voiceEnd,
   listening = false,
   micStatus = "",
   vision,
@@ -58,6 +63,7 @@ function status() {
     mouth,
     listening,
     motion: motionFrame,
+    cue,
     thinking: !!c.active && !mouth,
   });
 }
@@ -67,8 +73,27 @@ const audio = new AudioSession({
   submit,
   stop,
   busy: () => !!c.active,
+  canAcknowledge: () =>
+    s.acknowledge && avatarVisible && prefs.ready("tts") && !state.smoke,
   live: (t) => ($("live").textContent = t),
-  mark: (k) => c.mark(k),
+  react: (value) => {
+    cue = value && {
+      ...value,
+      id: crypto.randomUUID(),
+      strength: Number(s.expression),
+    };
+    status();
+  },
+  failed: () => (speakTurn = false),
+  mark: (k, origin = voiceEnd) => {
+    c.mark(k);
+    if (origin && ["playback", "acknowledgment", "progress"].includes(k)) {
+      const metric = "voice-end-to-" + k;
+      performance.clearMeasures(metric);
+      performance.measure(metric, { start: origin });
+      if (k === "playback") voiceEnd = null;
+    }
+  },
   caption: (word) => {
     caption = word ? (caption + word).slice(-68) : "";
     $("hint").textContent =
@@ -120,6 +145,21 @@ const audio = new AudioSession({
     $("drafts").append(row);
   },
 });
+const updates = new Updates((text) => {
+  if (!c.active || c.active.text || $("agentPrompt").open) return;
+  const row = {
+    role: "assistant",
+    turn: c.active.turn,
+    source: c.active.source,
+    text,
+    progress: true,
+  };
+  const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
+  c.rows.push(row);
+  if (speakTurn && !audio.queue.length) audio.reply(row, true);
+  save();
+  render(follow);
+});
 function save() {
   if (s.incognito) return;
   state.history[s.character] = c.rows;
@@ -140,17 +180,17 @@ function item(m, last) {
     el.append(
       button("Read aloud", () => {
         if (!prefs.ready("tts")) return settings("tts");
+        voiceEnd = null;
         audio.begin();
-        audio.feed(m.text, true);
+        audio.reply({ ...m }, true);
       }),
     );
   if (last && !c.active)
     el.append(
       button("Retry", () => {
         if (!prefs.ready("llm")) return settings("llm");
-        if (m.role === "assistant") c.rows.pop();
-        const q = c.rows.at(-1);
-        submit(q.text, q.source, true);
+        const q = c.retryQuestion();
+        if (q) submit(q.text, q.source, true);
       }),
     );
   log.append(el);
@@ -185,6 +225,9 @@ function render(scroll = true) {
   status();
 }
 function stop() {
+  updates.stop();
+  speakTurn = false;
+  cue = voiceEnd = null;
   toolName = "";
   c.stop();
   bridge.send("cancel");
@@ -269,20 +312,28 @@ async function frame() {
   if (vision.once) cameraOff(false);
   return canvas.toDataURL("image/jpeg", 0.78);
 }
-async function submit(text, source, retry = false) {
+async function submit(text, source, retry = false, lastVoice) {
   if (!text.trim()) return;
   if (!prefs.ready("llm")) {
     if (source === "voice") audio.ui.draft(text);
     return settings("llm", source === "text" ? text : "");
   }
   if (source === "text" || retry) audio.closeMic();
-  audio.stopOutput();
+  updates.stop();
+  cue = null;
+  voiceEnd = lastVoice;
+  speakTurn = avatarVisible && prefs.ready("tts");
+  if (!speakTurn || !audio.out?.local) audio.stopOutput();
   toolName = "";
   const id = c.start(text, source, retry);
   bridge.send("cancel");
   notice("");
   save();
   render();
+  if (speakTurn && !state.smoke) {
+    audio.startReply(lastVoice, s.acknowledge);
+  }
+  updates.start(source === "voice" ? text : undefined, s.hermes);
   visual = !!vision?.attach;
   let photo;
   if (visual) {
@@ -297,11 +348,14 @@ async function submit(text, source, retry = false) {
     }
   }
   if (id !== c.generation) return;
-  if (!s.hermes && avatarVisible && prefs.ready("tts")) audio.begin();
   bridge.send("agent", {
     id,
+    source,
     character: name(),
-    history: c.rows.slice(-40).map(({ role, text }) => ({ role, text })),
+    history: c.rows
+      .filter((m) => !m.progress)
+      .slice(-40)
+      .map(({ role, text }) => ({ role, text })),
     frame: photo,
   });
 }
@@ -432,6 +486,9 @@ const prefs = setup({
   },
 });
 function settings(tab = "llm", message = "") {
+  speakTurn = false;
+  cue = null;
+  status();
   audio.closeMic();
   cameraOff();
   audio.stopOutput();
@@ -516,7 +573,12 @@ bridge.on((kind, v) => {
   }
   if (kind === "avatarVisible") {
     avatarVisible = v;
-    if (!v) audio.stopOutput();
+    if (!v) {
+      speakTurn = false;
+      cue = null;
+      audio.stopOutput();
+      status();
+    }
     updateSpeaker();
     if (state.smoke && smokeStage === "hiding" && !v) {
       if (audio.out) throw Error("Hidden playback");
@@ -529,7 +591,7 @@ bridge.on((kind, v) => {
       bridge.send("handsFree", true);
       audio.ui.micState("connecting");
       bridge.send("layout", "hidden");
-      submit("Voice turn", "voice");
+      submit("What time is it?", "voice");
     }
   }
   if (kind === "layout") showLayout(v);
@@ -559,29 +621,38 @@ bridge.on((kind, v) => {
   if (kind === "question") showQuestion(v);
   if (kind === "closeQuestion" && $("agentPrompt").dataset.token === v)
     $("agentPrompt").close();
+  if (kind === "refined" && c.refine(v)) {
+    const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
+    save();
+    render(follow);
+  }
   if (kind === "agent") {
-    if (v.kind === "tool") {
-      if (c.active && v.id === c.generation) {
-        toolName = "Hermes · " + v.text.replaceAll("_", " ");
-        status();
-      }
+    const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
+    const previous = c.active;
+    const first = !previous?.text;
+    if (!c.accept(v)) return;
+    if (v.kind === "toolComplete") {
+      updates.completed++;
+      toolName = "";
+      status();
       return;
     }
-    if (v.id === c.generation) toolName = "";
-    const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
-    if (!c.accept(v)) return;
+    if (v.kind === "message" || v.kind === "tool") {
+      if (previous.text && speakTurn) audio.reply(previous, true);
+      if (v.kind === "tool") {
+        toolName = "Hermes · " + v.text.replaceAll("_", " ");
+        updates.tool(v.text);
+      }
+      if (previous.text) save();
+      render(follow);
+      return;
+    }
+    toolName = "";
+    updates.stop();
     if (v.kind === "delta") {
-      if (
-        s.hermes &&
-        !audio.out &&
-        !streamNode.dataset.started &&
-        avatarVisible &&
-        prefs.ready("tts")
-      )
-        audio.begin();
-      streamNode.dataset.started = "true";
+      if (speakTurn) audio.reply(c.active);
+      else if (avatarVisible && first) audio.ui.react(c.active.cue);
       streamNode.textContent = c.active.text;
-      audio.feed(c.active.text);
       if (follow) log.scrollTop = log.scrollHeight;
     } else {
       visual = false;
@@ -602,7 +673,9 @@ bridge.on((kind, v) => {
       } else if (v.kind === "error") {
         notice(v.text);
         audio.stopOutput();
-      } else audio.feed(c.rows.at(-1).text, true);
+      } else if (speakTurn && previous.text) audio.reply(previous, true);
+      else if (!previous.text && audio.out && !audio.out.finished)
+        audio.stopOutput();
       save();
       render(follow);
       if (state.smoke) {
@@ -615,6 +688,15 @@ bridge.on((kind, v) => {
         } else {
           if (!audio.out?.finished || audio.out.report)
             throw Error("Visible avatar did not speak");
+          if (smokeStage === "voice") {
+            if (
+              !audio.out.progress ||
+              c.rows.at(-2)?.text !== "Let me check the time." ||
+              audio.queue[0]?.row.text !== "Offline replay complete."
+            )
+              throw Error("Talk notice did not precede the answer");
+            console.log("Talk clock notice and queued reply OK");
+          }
           bridge.send("smoke", smokeStage);
         }
       }
@@ -645,6 +727,28 @@ if (state.smoke) {
   });
   await ctx.close();
   console.log("Local echo cancellation and VAD loaded");
+  // Measure the local branch on the real Web Audio clock. Mute only after
+  // the analyser, so the probe doesn't play into the user's room.
+  const end = performance.now();
+  audio.begin(undefined, undefined, true);
+  const probe = audio.out;
+  const mute = probe.ctx.createGain();
+  mute.gain.value = 0;
+  probe.analyser.disconnect();
+  probe.analyser.connect(mute).connect(probe.ctx.destination);
+  await probe.ctx.resume();
+  audio.acknowledge(end);
+  while (!probe.heardAck && performance.now() - end < 1000)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  audio.stopOutput();
+  const latency = performance
+    .getEntriesByName("voice-end-to-acknowledgment")
+    .at(-1)?.duration;
+  if (!(latency < 800)) throw Error("Local acknowledgment missed 800 ms");
+  console.log(
+    "Local acknowledgment (simulated endpoint, ms)",
+    Math.round(latency),
+  );
   await document.fonts.ready;
   await bridge.ask("preview", "chat");
   async function checkLayout(value) {

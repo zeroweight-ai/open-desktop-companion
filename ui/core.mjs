@@ -91,15 +91,42 @@ export class Conversation {
     this.mark("commit");
     return this.generation;
   }
+  refine({ id, original, text }) {
+    if (id !== this.generation || !text?.trim()) return false;
+    const row = this.rows.findLast((m) => m.role === "user");
+    if (row?.source !== "voice" || row.text !== original) return false;
+    row.text = text;
+    return true;
+  }
+  retryQuestion() {
+    const turn = this.rows.at(-1)?.turn;
+    const i = this.rows.findLastIndex(
+      (m) => m.turn === turn && m.role === "user",
+    );
+    if (i < 0) return;
+    this.rows.length = i + 1;
+    return this.rows[i];
+  }
   accept({ id, seq, kind, text }) {
     const a = this.active;
     if (!a || this.generation !== id || seq <= a.seq) return false;
     a.seq = seq;
+    if (kind === "toolComplete") return true;
     if (kind === "delta") {
       if (!a.text) this.mark("token");
       a.text += text;
+    } else if (kind === "message" || kind === "tool") {
+      if (a.text) this.rows.push(a);
+      this.active = {
+        role: a.role,
+        source: a.source,
+        turn: a.turn,
+        seq,
+        text: "",
+      };
+      if (kind === "message" && text) this.active.cue = text;
     } else if (kind === "done") {
-      this.rows.push(a);
+      if (a.text || this.rows.at(-1)?.role === "user") this.rows.push(a);
       this.active = null;
     } else this.stop();
     return true;
@@ -113,4 +140,108 @@ export function spoken(text) {
     )
     .replace(/[\x60*_#~>|\[\]]/g, "")
     .trim();
+}
+
+// Local notices never include tool arguments, file paths or raw results.
+export class Updates {
+  constructor(show, clock = () => performance.now()) {
+    this.show = show;
+    this.clock = clock;
+  }
+  start(voiceText, hermes = true) {
+    this.stop();
+    this.last = -Infinity;
+    this.delegated = false;
+    this.count = this.completed = 0;
+    this.started = this.clock();
+    this.early = "";
+    if (
+      voiceText &&
+      hermes &&
+      !/\b(?:don't|don’t|do not|never|no need)\b/i.test(voiceText)
+    ) {
+      if (
+        /\b(?:what(?:'s|’s| is)? (?:the )?(?:current |local )?time|check (?:the )?(?:current )?(?:time|clock)|time is it|tell me the time)\b/i.test(
+          voiceText,
+        )
+      ) {
+        this.early = "clock";
+        this.show("Let me check the time.");
+      } else if (
+        /\b(?:search (?:for|online|the (?:web|internet)|on)|web search|(?:please|you) search|look (?:it |that )?up|google (?:it|that|the))\b/i.test(
+          voiceText,
+        )
+      ) {
+        this.early = "search";
+        this.show("Let me look that up.");
+      }
+    }
+    if (voiceText && !this.early) {
+      this.timer = setTimeout(() => {
+        this.show("Give me a moment.");
+        this.wait(10000);
+      }, 900);
+    } else this.wait(voiceText ? 10000 : 15000);
+  }
+  tool(name) {
+    const agent = /delegate|subagent|spawn_agent/.test(name);
+    const activity = agent
+      ? "another agent"
+      : /search/.test(name)
+        ? "a search tool"
+        : /browser|web_/.test(name)
+          ? "the browser"
+          : /terminal|shell/.test(name)
+            ? "the terminal"
+            : /file/.test(name)
+              ? "a file tool"
+              : "a tool";
+    this.count++;
+    if (
+      this.early &&
+      !agent &&
+      ((this.early === "search" && /search|browser|web_/.test(name)) ||
+        (this.early === "clock" && /time|clock|terminal/.test(name)))
+    ) {
+      this.activity = activity;
+      this.last = this.clock();
+      if (!this.timer) this.wait(10000);
+      return;
+    }
+    if (
+      this.count === 1 ||
+      (activity !== this.activity && this.clock() - this.last >= 8000) ||
+      (agent && !this.delegated)
+    ) {
+      this.show(
+        agent
+          ? "I’m asking another agent to help."
+          : "I’m using " + activity + ".",
+      );
+      this.last = this.clock();
+      this.activity = activity;
+      this.wait(15000);
+    }
+    this.delegated ||= agent;
+    if (!this.timer) this.wait(15000);
+  }
+  wait(ms) {
+    this.stop();
+    this.timer = setTimeout(() => {
+      const seconds = Math.round((this.clock() - this.started) / 1000);
+      this.show(
+        this.count > 1
+          ? `I’ve heard back from ${this.completed} of ${this.count} tool calls so far.`
+          : this.count === 1 && !this.completed
+            ? `I’m still waiting for ${this.activity === "another agent" ? "the other agent" : "the tool"} to respond.`
+            : `I’m still working on your reply after ${seconds} seconds.`,
+      );
+      this.last = this.clock();
+      this.wait(30000);
+    }, ms);
+  }
+  stop() {
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
 }

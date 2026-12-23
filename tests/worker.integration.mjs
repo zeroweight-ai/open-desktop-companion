@@ -92,6 +92,11 @@ test("Hermes AIAgent executes a real file tool, follows up and streams a final a
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.equal(events[0].value, "write_file");
+  assert.ok(
+    events.some(
+      (e) => e.kind === "toolComplete" && e.id === 12 && e.value === null,
+    ),
+  );
   assert.deepEqual(
     events.filter((e) => e.kind === "done").map((e) => e.id),
     [12, 13, 14],
@@ -143,4 +148,52 @@ test("Chat-only ChatGPT subscription streams Responses API and OpenRouter uses c
     assert.equal(events[0].text, "hi");
     assert.equal(events[1].kind, "done");
   }
+});
+
+test("Talk streams raw input first and processes edits independently without tools or images", async (t) => {
+  t.after(() => agent.quit());
+  const events = [],
+    calls = [];
+  const gate = Promise.withResolvers(),
+    edited = Promise.withResolvers();
+  const raw = "what thyme is it";
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push(body);
+    const editing = calls.length === 2;
+    if (editing) await gate.promise;
+    const content = editing ? "What time is it?" : "Here’s the time.";
+    return new Response(
+      "data: " +
+        JSON.stringify({ choices: [{ delta: { content } }] }) +
+        "\n\ndata: [DONE]\n\n",
+    );
+  });
+  await agent.run(
+    {
+      ...request(100),
+      source: "voice",
+      hermes: false,
+      history: [{ role: "user", text: raw }],
+      frame: "data:image/jpeg;base64,YQ==",
+    },
+    home,
+    async () => "fake",
+    (channel, event) => {
+      events.push(channel);
+      if (channel === "refined") edited.resolve(event);
+    },
+  );
+  assert.deepEqual(events, ["agent", "agent"]);
+  assert.match(calls[0].messages[0].content, /phonetic similarity/);
+  assert.equal(calls[0].messages.at(-1).content[0].text, raw);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].tools, undefined);
+  assert.doesNotMatch(JSON.stringify(calls[1]), /image_url/);
+  gate.resolve();
+  assert.deepEqual(await edited.promise, {
+    id: 100,
+    original: raw,
+    text: "What time is it?",
+  });
 });

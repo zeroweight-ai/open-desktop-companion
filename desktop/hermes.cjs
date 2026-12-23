@@ -95,7 +95,8 @@ async function run(req, home, key, send, signal, prompt) {
               if (runtime === r && r.receive && !signal.aborted)
                 write({ reply: reply ?? false });
             });
-        } else if (kind === "delta" || kind === "tool") send(kind, value);
+        } else if (["delta", "tool", "toolComplete"].includes(kind))
+          send(kind, value);
         else {
           if (kind === "done") send("done");
           else if (kind === "auth")
@@ -114,6 +115,7 @@ async function run(req, home, key, send, signal, prompt) {
         method: req.method,
         model: req.model,
         character: req.character,
+        instructions: req.instructions,
         history: req.history,
         frame: req.frame,
         private: r.privateMode,
