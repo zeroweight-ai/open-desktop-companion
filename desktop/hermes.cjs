@@ -10,6 +10,11 @@ function shutdown() {
   if (!r) return;
   runtime = null;
   r.reject?.(Error("Hermes stopped"));
+  // An idle worker can release its visible Chromium sessions on EOF.
+  if (!r.receive && !r.privateMode && r.child.stdin.writable) {
+    r.child.stdin.end();
+    return;
+  }
   if (r.child.pid && r.child.exitCode === null) {
     try {
       if (process.platform === "win32") r.child.kill();
@@ -28,6 +33,16 @@ function warm(home, privateMode = false) {
     : path.join(home, "Hermes");
   const cwd = path.join(profile, "workspace");
   fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (!privateMode) {
+    // Seed only an unconfigured app profile. Private workers keep per-turn cleanup.
+    const config = path.join(profile, "config.yaml");
+    if (!fs.existsSync(config))
+      fs.writeFileSync(
+        config,
+        "browser:\n  headed: true\n  inactivity_timeout: 43200\n",
+        { flag: "wx", mode: 0o600 },
+      );
+  }
   const win = process.platform === "win32";
   const child = spawn(
     path.join(root, win ? "python/python.exe" : "python/bin/python3"),
@@ -116,8 +131,10 @@ async function run(req, home, key, send, signal, prompt) {
         model: req.model,
         character: req.character,
         instructions: req.instructions,
+        cacheKey: req.cacheKey,
         history: req.history,
-        frame: req.frame,
+        parts: req.parts,
+        route: req.route,
         private: r.privateMode,
       });
     });

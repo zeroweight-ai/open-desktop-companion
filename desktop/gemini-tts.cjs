@@ -7,7 +7,7 @@ module.exports = function geminiTTS(
   timeout,
   done,
 ) {
-  if (!/^[a-z]{2,40}$/i.test(voice)) throw Error();
+  if (!/^[\w-]{2,80}$/.test(voice)) throw Error();
   a.controller = new AbortController();
   const { signal } = a.controller;
   let pending = Promise.resolve(),

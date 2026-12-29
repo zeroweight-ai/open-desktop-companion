@@ -1,12 +1,12 @@
+import { AvatarFit } from "./avatar-fit.mjs";
 import { readOac } from "@vtubify/format";
 import { Avatar } from "@vtubify/runtime";
 import { AvatarView } from "@vtubify/renderer-webgl";
-import { reaction } from "./reactions.mjs";
+import { reaction, HeadMotion } from "./reactions.mjs";
 let cue, cueStart;
 const canvas = document.querySelector("canvas"),
   bridge = window.zw;
-const name =
-  location.search.slice(1).split("&")[0] === "mizune" ? "mizune" : "yumi";
+const name = location.search.slice(1).split("&")[0];
 let pose = {},
   visible = true,
   drag = false,
@@ -49,9 +49,15 @@ canvas.oncontextmenu = () => {
   if (hit) bridge.send("menu");
 };
 async function start() {
+  const imported = await bridge.ask("avatarData", name);
   const avatar = new Avatar(
     readOac(
-      new Uint8Array(await (await fetch("../" + name + ".oac")).arrayBuffer()),
+      imported ||
+        new Uint8Array(
+          await (
+            await fetch(name === "mizune" ? "../mizune.oac" : "../yumi.oac")
+          ).arrayBuffer(),
+        ),
       { validate: false },
     ),
   );
@@ -65,8 +71,20 @@ async function start() {
     pixel = new Uint8Array(4);
   let tilt = 0;
   const probe = new Set();
+  let nodPhase = 0,
+    singleDip = false;
   const idle = { ...avatar.behaviors.options };
   const height = view.frame()[3];
+  const fit = new AvatarFit(view.frame());
+  const initial = fit.measure(
+    avatar.positions,
+    [0, 0],
+    innerWidth,
+    innerHeight,
+  );
+  bridge.send("avatarSize", { name, ...initial.size });
+  const head = new HeadMotion();
+  // Keep the low-amplitude idle sway continuous through audio gaps.
   let lastMotion,
     weight = 0;
   const drift = (v) => Math.max(-0.1, Math.min(0.1, v * 0.012)) * height;
@@ -97,7 +115,7 @@ async function start() {
       ? Math.min(1, weight + dt * 10)
       : Math.max(0, weight - dt * 6);
     avatar.behaviors.options.autoBlink = weight ? false : idle.autoBlink;
-    avatar.behaviors.options.idleSway = weight ? false : idle.idleSway;
+    let pan = [0, 0];
     if (lastMotion && weight) {
       for (const [id, target] of Object.entries(lastMotion.params)) {
         const index = avatar.parameterIndex(id);
@@ -107,25 +125,64 @@ async function start() {
         const amount = id.startsWith("Mouth") ? Number(!!pose.motion) : weight;
         avatar.setParameter(id, base + (target - base) * amount);
       }
-      view.options.pan = [
+      pan = [
         -weight * drift(lastMotion.offset.x),
         weight * drift(lastMotion.offset.y),
       ];
     } else {
       lastMotion = null;
-      view.options.pan = [0, 0];
     }
-    if (cue) {
-      const offsets = reaction(cue, now - cueStart, cue.strength);
-      if (!offsets && now >= cueStart) cue = null;
-      for (const [id, delta] of Object.entries(offsets || {})) {
+    const elapsed = now - cueStart;
+    const offsets = cue && reaction(cue, elapsed, cue.strength);
+    if (cue && !offsets && elapsed >= 0) cue = null;
+    const targets = {};
+    for (const id of Object.keys(head.angles))
+      targets[id] = avatar.inputs[avatar.parameterIndex(id)] ?? 0;
+    const previousYaw = head.angles.HeadYaw;
+    head.step(dt, targets, pan, elapsed, offsets?.HeadYaw);
+    for (const [id, angle] of Object.entries(head.angles))
+      avatar.setParameter(id, angle);
+    const pitchBeforeCue = avatar.inputs[avatar.parameterIndex("HeadPitch")];
+    if (offsets) {
+      for (const [id, delta] of Object.entries(offsets)) {
+        if (id === "HeadYaw") continue;
         const index = avatar.parameterIndex(id);
         if (index >= 0) avatar.setParameter(id, avatar.inputs[index] + delta);
       }
     }
     const steps = Math.max(1, Math.ceil(dt * 60));
-    for (let i = 0; i < steps; i++) avatar.update(dt / steps);
+    // Distribute the turn across physics steps so hair and accessories
+    // don't receive a full frame of displacement in one substep.
+    for (let i = 1; i <= steps; i++) {
+      avatar.setParameter(
+        "HeadYaw",
+        previousYaw + ((head.angles.HeadYaw - previousYaw) * i) / steps,
+      );
+      avatar.update(dt / steps);
+    }
+    const framing = fit.measure(
+      avatar.positions,
+      head.pan,
+      innerWidth,
+      innerHeight,
+    );
+
+    view.options.pan = framing.pan;
+    view.options.zoom = framing.zoom;
     view.render();
+    if (canvas.dataset.ready && cue?.action === "nod") {
+      const dip = pitchBeforeCue - avatar.getParameter("HeadPitch");
+      if (dip > 16) singleDip = true;
+      if (singleDip && dip < 4) {
+        singleDip = false;
+        bridge.send("singleNod");
+      }
+    }
+    if (canvas.dataset.ready && cue?.action === "double_nod" && nodPhase < 4) {
+      const dip = pitchBeforeCue - avatar.getParameter("HeadPitch");
+      if (nodPhase % 2 ? dip < 4 : dip > 10) nodPhase++;
+      if (nodPhase === 4) bridge.send("doubleNod");
+    }
     if (canvas.dataset.ready && pose.motion && probe.size < 5) {
       probe.add(avatar.getParameter("HeadYaw"));
       if (probe.size === 5) bridge.send("animated", probe.size);
@@ -142,7 +199,21 @@ async function start() {
         pixels,
       );
       let count = 0;
-      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 20) count++;
+      for (let i = 3; i < pixels.length; i += 4) {
+        if (pixels[i] <= 20) continue;
+        const point = (i - 3) / 4,
+          col = point % canvas.width;
+        if (
+          col < 2 ||
+          col >= canvas.width - 2 ||
+          point < 2 * canvas.width ||
+          point >= (canvas.height - 2) * canvas.width
+        ) {
+          bridge.send("clipped", name);
+          return;
+        }
+        count++;
+      }
       canvas.dataset.ready = String(count);
       bridge.send("rendered", [
         name,

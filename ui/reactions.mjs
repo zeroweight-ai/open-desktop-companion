@@ -14,7 +14,7 @@ const expressions = {
   surprised: { BrowYL: 0.7, BrowYR: 0.7, HeadPitch: 4 },
 };
 const durations = {
-  nod: 480,
+  nod: 620,
   double_nod: 760,
   slow_nod: 1050,
   shake: 870,
@@ -38,9 +38,34 @@ export function reaction({ emotion, action }, ms, strength = 1) {
       result.BrowYL = result.BrowYR = Math.max(result.BrowYL || 0, 0.9 * wave);
     } else {
       const dip = action === "double_nod" ? Math.sin(2 * Math.PI * t) : wave;
-      result.HeadPitch = (result.HeadPitch || 0) - 10 * dip ** 2;
+      const depth = action === "double_nod" ? 18 : 22;
+      result.HeadPitch = (result.HeadPitch || 0) - depth * dip ** 2;
     }
   }
   for (const key of Object.keys(result)) result[key] *= strength;
   return result;
+}
+
+// Keep the last rendered angles across audio gaps and cue interruptions.
+// The shake temporarily takes over yaw so two turns cannot stack.
+export class HeadMotion {
+  angles = { HeadYaw: 0, HeadPitch: 0, HeadRoll: 0 };
+  pan = [0, 0];
+
+  step(dt, targets, pan, elapsed, shakeYaw) {
+    const mix =
+      shakeYaw == null
+        ? 0
+        : Math.sin((Math.PI * elapsed) / durations.shake) ** 2;
+    const ease = 1 - Math.exp(-dt / 0.065);
+    for (const key of Object.keys(this.angles)) {
+      const yaw = key === "HeadYaw";
+      const target = yaw
+        ? targets[key] * (1 - mix) + (shakeYaw ?? 0)
+        : targets[key];
+      const amount = yaw && mix ? 1 - Math.exp(-dt / 0.032) : ease;
+      this.angles[key] += (target - this.angles[key]) * amount;
+    }
+    for (let i = 0; i < 2; i++) this.pan[i] += (pan[i] - this.pan[i]) * ease;
+  }
 }

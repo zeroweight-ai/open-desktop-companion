@@ -133,6 +133,8 @@ if (process.argv.includes("--setup")) {
       "--no-dev",
       "--no-default-groups",
       "--no-emit-project",
+      "--extra",
+      "anthropic",
       "--quiet",
       "--output-file",
       ".build/agent-lock.txt",
@@ -202,6 +204,25 @@ for (const name of ["yumi", "mizune"])
   for (const ext of ["oac", "cover.webp"])
     cp(models + "/" + name + "." + ext, "dist/" + name + "." + ext);
 cp("ui", "dist/ui");
+await build({
+  entryPoints: ["ui/panel.mjs"],
+  nodePaths: [engine + "/node_modules"],
+  outfile: "dist/ui/panel.mjs",
+  bundle: true,
+  format: "esm",
+});
+for (const dep of [
+  "markdown-it",
+  "linkify-it",
+  "mdurl",
+  "entities",
+  "punycode.js",
+  "uc.micro",
+]) {
+  const dir = path.join("node_modules", dep);
+  const license = fs.readdirSync(dir).find((file) => /^LICENSE/i.test(file));
+  cp(path.join(dir, license), "dist/markdown-licenses/" + dep + ".txt");
+}
 const dsp = "node_modules/@ai-ecoverse/wasm-webrtc-audio-processing/";
 cp(dsp + "dist/webrtc-audio-processing.wasm", "dist/ui/aec.wasm");
 for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.md"])

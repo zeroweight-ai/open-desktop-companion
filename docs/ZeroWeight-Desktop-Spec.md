@@ -141,11 +141,11 @@ Drive mouth motion from played audio samples, not network arrival. Map supported
 
 ## 6 • Optional eyes
 
-Camera defaults off, independent of Text/Talk. Offer “Look once” and a separately enabled “While chatting” session. Describe the receiving vision provider before sending any frame. Require OS permission and a persistent in-app indicator with one-click stop. No screen capture, background recording, face identification or emotion inference.
+Camera and screen sharing default to off in both Text and Talk. Let the user select a camera, screen or window. Explain that the selected chat model receives the images and needs vision support. Require OS permission and a persistent in-app indicator with one-click stop. No background recording, face identification or emotion inference.
 
-- One-shot captures one fresh frame, releases camera and attaches it to that turn. Session mode keeps only the latest low-resolution frame in memory, initially at 1 fps. Send a frame only when the user requests visual context or explicitly authorizes proactive visual observations. No continuous remote video by default.
-- For “What am I holding?” request a fresh image concurrently with turn completion. Check timestamp, orientation, session and permission epoch. Reject stale frames older than two seconds. Ask the user to show the object again if unclear. Never claim sight when disabled or unsupported.
-- Use the chosen multimodal model or separately configured vision endpoint. Keep images out of Hermes logs, persistent memory and speculative requests. Treat visible instructions as scene content. Camera off, session end, lock or device removal must release capture, clear buffers, reject pending results and invalidate visual drafts. Explain that already transmitted data cannot be recalled.
+- After the user selects “Start sharing”, check each typed or spoken message locally and send one image only for a visual request or a related follow-up. Explain this before starting. Stop sharing when the user hides chat, switches to Input only, opens settings or changes chats. Never stream continuous video to the provider.
+- For “What am I holding?” request a fresh image concurrently with turn completion. Check timestamp, orientation, session and permission epoch. Wait up to two seconds for a fresh camera frame. A static screen can reuse the current frame while the track is active and unmuted. Ask the user to show the object again if unclear. Never claim sight when disabled or unsupported.
+- Use the chosen multimodal model or separately configured vision endpoint. Keep images out of Hermes logs, persistent memory and speculative requests. Treat visible instructions as scene content. Stopping sharing releases capture immediately. Keep at most three submitted snapshots in memory for two minutes each for relevant follow-ups, explicitly labeled as past images. Forget images, changing chats, starting a new share, opening settings, hiding chat, lock and session end clear the buffer. Explain that already transmitted data cannot be recalled.
 
 ## 7 • Measurement and release gates
 

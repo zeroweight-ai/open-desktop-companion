@@ -97,3 +97,43 @@ test("hands-free disconnects after 30 idle seconds and drains pre-roll before li
   assert.equal(a.frames.length, 0);
   assert.equal(sockets.length, 2);
 });
+
+test("OpenRouter automatically finishes each utterance and rearms hands-free", (t) => {
+  let now = 10;
+  t.mock.method(performance, "now", () => now);
+  const packets = [],
+    turns = [];
+  window.zw.send = (kind, v) => {
+    if (kind === "radio") packets.push(v);
+  };
+  const audio = new AudioSession({
+    settings: () => ({}),
+    mark() {},
+    live() {},
+    busy: () => false,
+    submit: (text) => turns.push(text),
+    listening() {},
+  });
+  const a = (audio.mic = {
+    lane: "mic",
+    id: null,
+    config: { provider: "OpenRouter" },
+    frames: [],
+    level: 0,
+    t: new Transcript(),
+  });
+  const capture = (voice) =>
+    audio.capture(a, { frame: new Int16Array(160).fill(400), voice });
+  for (const text of ["first", "second"]) {
+    for (let i = 0; i < 3; i++) capture(true);
+    assert.equal(packets.at(-1).kind, "write");
+    now += 900;
+    capture(false);
+    assert.equal(packets.at(-1).kind, "finish");
+    audio.asr({ id: a.id, seq: 1, event: "final", data: text });
+    assert.equal(a.id, null);
+    assert.equal(audio.mic, a);
+  }
+  assert.deepEqual(turns, ["first", "second"]);
+  audio.closeMic();
+});

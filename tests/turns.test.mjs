@@ -9,7 +9,7 @@ import {
 } from "../ui/core.mjs";
 globalThis.window = { zw: { send() {} } };
 const { AudioSession } = await import("../ui/audio.mjs");
-function mic(manual = false) {
+function mic() {
   const turns = [],
     drafts = [],
     stops = [];
@@ -27,7 +27,7 @@ function mic(manual = false) {
   a.mic = {
     id: "a",
     lane: "mic",
-    config: { manual },
+    config: { provider: "Deepgram" },
     t: new Transcript(),
     last: -500,
     frames: [],
@@ -68,12 +68,28 @@ test("listener cue, noise and takeover", () => {
   assert.equal(turns.length, 1);
   assert.equal(interruption("stop!"), "stop");
 });
-test("hold does not send on provider boundary, release preserves draft on device loss", () => {
-  const { send, turns, drafts, a } = mic(true);
-  send("end", "hello");
-  send("partial", "again");
-  send("error", "offline");
+test("stopping hands-free closes capture and commits the final transcript once", () => {
+  const { send, turns, a } = mic();
+  let stopped = false;
+  a.mic.node = {
+    port: { postMessage() {}, close() {} },
+    disconnect() {
+      stopped = true;
+    },
+  };
+  send("partial", "hello");
+  a.finishListening();
+  assert.equal(stopped, true);
   assert.deepEqual(turns, []);
+  send("end", "hello again");
+  send("end", "duplicate");
+  assert.deepEqual(turns, ["hello again"]);
+  assert.equal(a.mic, null);
+});
+test("device loss preserves unsent speech", () => {
+  const { send, drafts, a } = mic();
+  send("partial", "hello again");
+  send("error", "offline");
   assert.deepEqual(drafts, ["hello again"]);
   assert.equal(a.mic, null);
 });
@@ -272,4 +288,61 @@ test("voice preview waits for audible playback and never reads pending chat", as
   deliver(failed, 1, "error");
   assert.equal(reports.at(-1), "error");
   assert.equal(a.out, null);
+});
+
+test("visual history survives voice edits and reload without changing message text", () => {
+  for (const [source, label] of [
+    ["camera", "camera snapshot"],
+    ["screen", "screenshot"],
+  ]) {
+    const c = new Conversation();
+    const id = c.start("Thấy gì?", "voice");
+    c.pendingFrame = source;
+    assert.deepEqual(c.modelHistory(), [{ role: "user", text: "Thấy gì?" }]);
+    c.accept({ id, seq: 1, kind: "delta", text: "Áo đen." });
+    c.accept({ id, seq: 2, kind: "done" });
+    c.refine({ id, original: "Thấy gì?", text: "Bạn thấy gì?" });
+    const restored = new Conversation();
+    restored.rows = JSON.parse(JSON.stringify(c.rows));
+    restored.start("Kể chuyện vui", "voice");
+    assert.equal(restored.rows[0].text, "Bạn thấy gì?");
+    assert.equal(
+      restored.modelHistory()[0].text,
+      "Bạn thấy gì?\n[Earlier attachment: " + label + ". Image data omitted.]",
+    );
+    assert.equal(restored.modelHistory().at(-1).text, "Kể chuyện vui");
+    assert.equal(restored.pendingFrame, null);
+  }
+});
+
+test("failed requests, stale results and text-only retries cannot claim a past frame", () => {
+  const c = new Conversation();
+  const id = c.start("Look", "text");
+  c.pendingFrame = "camera";
+  c.accept({ id, seq: 1, kind: "error" });
+  assert.equal(c.rows[0].frameSource, undefined);
+  const retry = c.start(c.retryQuestion().text, "text", true);
+  c.pendingFrame = "screen";
+  assert.equal(c.accept({ id, seq: 2, kind: "delta", text: "late" }), false);
+  c.accept({ id: retry, seq: 1, kind: "delta", text: "OK" });
+  c.accept({ id: retry, seq: 2, kind: "done" });
+  assert.equal(c.rows[0].frameSource, "screen");
+  c.start(c.retryQuestion().text, "text", true);
+  assert.equal(c.rows[0].frameSource, undefined);
+});
+
+test("long chats reuse the same history prefix across several turns", () => {
+  const c = new Conversation();
+  c.rows = Array.from({ length: 41 }, (_, i) => ({
+    role: i % 2 ? "assistant" : "user",
+    text: String(i),
+  }));
+  const first = c.modelHistory();
+  for (let i = 41; i < 48; i++) {
+    c.rows.push({ role: i % 2 ? "assistant" : "user", text: String(i) });
+    assert.deepEqual(c.modelHistory().slice(0, first.length), first);
+  }
+  c.rows.push({ role: "user", text: "48" });
+  assert.ok(c.modelHistory().length <= 40);
+  assert.equal(c.modelHistory().at(-1).text, "48");
 });

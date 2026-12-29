@@ -28,7 +28,9 @@ function config({ lane, provider: p, manual, voice }, secret) {
             "wss://api.cartesia.ai/tts/websocket?cartesia_version=2026-08-14",
           Deepgram:
             dg +
-            "v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000",
+            "v1/speak?model=" +
+            encodeURIComponent(voice || "aura-2-thalia-en") +
+            "&encoding=linear16&sample_rate=24000",
           ElevenLabs:
             eleven +
             "text-to-speech/" +
@@ -154,7 +156,6 @@ function create(key, emit, Socket = WS) {
       if (!current()) return;
       if (!secret) throw Error();
       if (p === "OpenRouter" || (p === "Gemini" && lane === "out")) {
-        if (lane === "mic" && !v.manual) throw Error();
         a.write =
           p === "Gemini"
             ? require("./gemini-tts.cjs")(

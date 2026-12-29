@@ -16,12 +16,11 @@ function firstSentence(text) {
 }
 const idleMs = 30000;
 const loaded = new WeakSet();
-export async function captureNode(ctx, manual) {
+export async function captureNode(ctx) {
   if (!loaded.has(ctx)) {
     await ctx.audioWorklet.addModule("mic.js");
     loaded.add(ctx);
   }
-  if (manual) return new AudioWorkletNode(ctx, "microphone");
   const module = await WebAssembly.compile(
     await (await fetch("aec.wasm")).arrayBuffer(),
   );
@@ -42,6 +41,9 @@ export class AudioSession {
   split = new WeakMap();
   reply(row, final = false) {
     if (!row.text || this.out?.report) return;
+    // Never let a slow acknowledgment delay the actual reply.
+    if (this.out?.row?.waiting && !row.waiting && !this.out.started)
+      this.stopOutput();
     const queued = this.queue.find((item) => item.row === row);
     if (queued) {
       queued.final = final;
@@ -55,8 +57,9 @@ export class AudioSession {
       return;
     }
     if (!this.out) this.begin();
-    this.out.cue = offset ? undefined : row.cue;
-    this.out.progress = row.progress;
+    this.out.row = row;
+    this.out.rowOffset = offset;
+    if (!offset) this.out.cue = row.cue;
     // Finish the first sentence immediately on providers that buffer writes.
     // The remainder uses one stream, even for a long multi-sentence message.
     if (
@@ -75,15 +78,45 @@ export class AudioSession {
     }
     this.feed(text, final);
   }
+  // Queued rows carry their cue until playback. A late tag can also
+  // arrive after the first sentence has started or finished playing.
+  cueFor(row) {
+    if (this.queue.some((item) => item.row === row) && this.out?.row !== row)
+      return;
+    if (this.out?.row === row && !this.out.playing) this.out.cue = row.cue;
+    else this.ui.react?.(row.cue);
+  }
+  // Inline cues use offsets in the original row. Provider word timings take
+  // priority, with proportional timing once the complete audio is available.
+  playInlineCues(a, elapsed) {
+    const cues = a.row?.inlineCues;
+    if (!cues) return;
+    while (a.nextCue < cues.length) {
+      const { offset, cue } = cues[a.nextCue];
+      const local = offset - a.rowOffset;
+      if (local >= a.sent) break;
+      if (local >= 0) {
+        const prefix = spoken(a.row.text.slice(a.rowOffset, offset));
+        const before = prefix.replace(/\s/g, "").length;
+        const duration = a.until - a.start;
+        const due = a.complete
+          ? (duration * prefix.length) / Math.max(1, a.spokenLength)
+          : prefix.length / 15;
+        if (a.alignedLength > before ? a.playedLength <= before : elapsed < due)
+          break;
+        this.ui.react?.(cue);
+      }
+      a.nextCue++;
+    }
+  }
   queue = [];
   stopOutput(result = "stopped", detail = "") {
     if (result !== "done") this.queue.length = 0;
     const a = this.out;
     this.out = null;
     if (a) {
-      if (!a.local) radio(a, "close");
+      radio(a, "close");
       a.motion?.close();
-      clearTimeout(a.ackTimer);
       clearTimeout(a.timer);
       clearTimeout(a.deadline);
       cancelAnimationFrame(a.raf);
@@ -108,6 +141,11 @@ export class AudioSession {
     }
   }
   failOutput(message) {
+    if (this.out?.row?.waiting) {
+      // A failed courtesy message must not discard an answer already queued.
+      this.stopOutput("done");
+      return;
+    }
     const test = this.out?.report;
     this.stopOutput("error", message);
     if (!test) {
@@ -119,34 +157,16 @@ export class AudioSession {
     this.begin(options, report);
     this.feed("Hi! This is how I sound in ZeroWeight.", true);
   }
-  // Only the nonverbal cue may precede a committed transcript. Never open
-  // a provider stream, send a draft, or run the agent from this path.
-  prepareAck(mic) {
-    if (!mic.last || this.out || this.ui.busy() || !this.ui.canAcknowledge?.())
-      return;
-    this.begin(undefined, undefined, true);
-    this.acknowledge(mic.last);
-  }
-  startReply(lastVoice, acknowledge) {
-    if (this.out?.local && this.out.lastVoice === lastVoice) {
-      this.out.local = false;
-      radio(this.out, "open");
-      return;
-    }
-    this.begin();
-    if (acknowledge) this.acknowledge(lastVoice);
-  }
-  begin(options, report, local = false) {
+  begin(options, report) {
     if (this.out) this.stopOutput();
     const { tts, voices } = options || this.ui.settings();
     const mic = this.mic;
     const ctx =
-      (mic && !mic.config.manual && mic.ctx) ||
+      mic?.ctx ||
       new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
     const a = (this.out = {
       id: crypto.randomUUID(),
       lane: "out",
-      local,
       config: { provider: tts, voice: voices?.[tts] },
       report,
       ctx,
@@ -155,6 +175,10 @@ export class AudioSession {
       nodes: new Set(),
       offset: 0,
       words: [],
+      playedLength: 0,
+      alignedLength: 0,
+      spokenLength: 0,
+      nextCue: 0,
       sent: 0,
     });
     if (this.ui.motionEnabled?.())
@@ -174,22 +198,19 @@ export class AudioSession {
       const value = raw < 0.01 ? 0 : 0.65 * raw + 0.35 * (a.value || 0);
       const time = ctx.getOutputTimestamp().contextTime;
       while (a.start && a.words.length && a.words[0].start <= time - a.start) {
-        this.ui.caption(a.words.shift().word);
+        const { word } = a.words.shift();
+        a.playedLength += word.trim().length;
+        this.ui.caption(word);
       }
-      if (
-        a.ack &&
-        !a.heardAck &&
-        time >= a.ack.start &&
-        time < a.ack.end &&
-        value
-      ) {
-        a.heardAck = true;
-        this.ui.mark("acknowledgment", a.lastVoice);
+      // Tie gestures to scheduled output, independent of the loudness gate.
+      if (time >= a.start && !a.playing) {
+        a.playing = true;
+        if (a.cue) this.ui.react?.(a.cue);
       }
+      if (a.playing) this.playInlineCues(a, time - a.start);
       if (time >= a.start && value && !a.started) {
-        this.ui.react?.(a.cue);
         a.started = true;
-        this.ui.mark(a.progress ? "progress" : "playback");
+        this.ui.mark("playback");
         a.report?.("playing");
       }
       const frame = a.motion?.at(time);
@@ -215,55 +236,7 @@ export class AudioSession {
         method: options.method,
         testKey: options.testKey,
       });
-    } else if (!local) radio(a, "open");
-  }
-  // A short, locally voiced closed-mouth "mm-hm" covers network latency.
-  // Send it through the same gain, analyser and echo reference as speech.
-  acknowledge(lastVoice) {
-    const a = this.out;
-    if (!a || !lastVoice) return;
-    a.lastVoice = lastVoice;
-    a.ackTimer = setTimeout(
-      () => {
-        if (
-          a !== this.out ||
-          a.start ||
-          (this.mic?.speaking && !this.mic.released)
-        )
-          return;
-        const ctx = a.ctx;
-        const rate = 24000;
-        const buffer = ctx.createBuffer(1, rate * 0.34, rate);
-        const pcm = buffer.getChannelData(0);
-        let phase = 0;
-        for (let i = 0; i < pcm.length; i++) {
-          const t = i / rate;
-          const pitch = 188 - 28 * Math.sin(16 * t) + 32 * t;
-          phase += (2 * Math.PI * pitch) / rate;
-          const envelope =
-            Math.sin((Math.PI * t) / 0.34) ** 0.8 *
-            (1 - 0.88 * Math.exp(-(((t - 0.145) / 0.029) ** 2)));
-          pcm[i] =
-            envelope *
-            (0.105 * Math.sin(phase) +
-              0.04 * Math.sin(2 * phase) +
-              0.015 * Math.sin(3 * phase) +
-              0.009 * Math.sin(6 * phase));
-        }
-        const node = ctx.createBufferSource();
-        node.buffer = buffer;
-        const gain = ctx.createGain();
-        node.connect(gain);
-        gain.connect(a.gain);
-        a.nodes.add(node);
-        node.onended = () => a.nodes.delete(node);
-        const start = ctx.currentTime + 0.012;
-        a.ack = { start, end: start + buffer.duration, gain };
-        a.until = a.ack.end + 0.04;
-        node.start(start);
-      },
-      Math.max(0, 480 - (performance.now() - lastVoice)),
-    );
+    } else radio(a, "open");
   }
   feed(text, final = false) {
     const a = this.out;
@@ -277,6 +250,7 @@ export class AudioSession {
 
     a.sent += rest.length;
     if (clean || final) {
+      a.spokenLength += clean.length + 1;
       this.ui.mark("synthesis");
       radio(a, final ? "finish" : "write", clean + " ");
       a.finished = final;
@@ -301,11 +275,11 @@ export class AudioSession {
       const list = words || chars,
         times = start || charStartTimesMs?.map((t) => t / 1000);
       if (list && times)
-        for (let i = 0; i < list.length && a.words.length < 4096; i++)
-          a.words.push({
-            word: words ? list[i] + " " : list[i],
-            start: times[i],
-          });
+        for (let i = 0; i < list.length && a.words.length < 4096; i++) {
+          const word = words ? list[i] + " " : list[i];
+          a.alignedLength += word.trim().length;
+          a.words.push({ word, start: times[i] });
+        }
     }
     if (m.event === "pcm" && m.data.length >= 2) {
       if (m.offset !== a.offset || m.data.length % 2) {
@@ -323,12 +297,6 @@ export class AudioSession {
       node.connect(a.gain);
       if (!a.start) {
         this.ui.mark("pcm");
-        if (a.ack && a.until > ctx.currentTime) {
-          // Let the first answer take priority even mid-acknowledgment.
-          a.ack.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.006);
-          a.ack.end = Math.min(a.ack.end, ctx.currentTime + 0.035);
-          a.until = 0;
-        }
       }
       const when =
         a.until >= ctx.currentTime && a.until
@@ -347,6 +315,7 @@ export class AudioSession {
       a.motion?.schedule(buf, when, rate);
     }
     if (m.event === "done") {
+      a.complete = true;
       a.motion?.finish();
       const finish = () => {
         if (this.out !== a) return;
@@ -360,18 +329,18 @@ export class AudioSession {
       );
     }
   }
-  async listen(manual) {
+  async listen() {
     if (this.mic) return;
     const a = (this.mic = {
       lane: "mic",
       id: crypto.randomUUID(),
-      config: { provider: this.ui.settings().asr, manual },
+      config: { provider: this.ui.settings().asr },
       t: new Transcript(),
       last: 0,
       frames: [],
       level: 0,
     });
-    this.ui.listening(true, manual);
+    this.ui.listening(true);
     try {
       if (!(await bridge.ask("permission", "microphone"))) throw Error();
       if (a !== this.mic) return;
@@ -380,7 +349,7 @@ export class AudioSession {
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: manual,
+          autoGainControl: false,
         },
       });
       if (this.mic !== a) {
@@ -392,14 +361,14 @@ export class AudioSession {
       track.onended = () => {
         if (a === this.mic) this.closeMic();
       };
-      if (!manual && !track.getSettings().echoCancellation) throw Error();
+      if (!track.getSettings().echoCancellation) throw Error();
       const ctx = (a.ctx =
-        (!manual && this.out?.ctx) ||
+        this.out?.ctx ||
         new AudioContext({
-          sampleRate: manual ? 16000 : 48000,
+          sampleRate: 48000,
           latencyHint: "interactive",
         }));
-      const node = await captureNode(ctx, manual);
+      const node = await captureNode(ctx);
       if (this.mic !== a) {
         node.port.close();
         return;
@@ -415,18 +384,21 @@ export class AudioSession {
       a.source = ctx.createMediaStreamSource(stream);
       a.source.connect(node);
       node.connect(ctx.destination);
-      if (!manual) {
-        this.out?.gain.connect(node, 0, 1);
-        bridge.send("handsFree", true);
+      this.out?.gain.connect(node, 0, 1);
+      bridge.send("handsFree", true);
+      if (a.config.provider === "OpenRouter") {
+        a.id = null;
+        this.ui.micState?.("idle");
+      } else {
         this.ui.micState?.("connecting");
         this.watchIdle(a);
+        radio(a, "open");
       }
-      radio(a, "open");
     } catch {
       if (a === this.mic) {
         this.closeMic();
         this.ui.notice(
-          "Microphone or echo control unavailable. Check permissions or use push-to-talk.",
+          "Microphone or echo control unavailable. Check microphone permissions and restart Talk.",
         );
       }
     }
@@ -441,7 +413,6 @@ export class AudioSession {
         return;
       }
       radio(a, "close");
-      if (this.out?.local) this.stopOutput();
       a.id = null;
       a.speaking = false;
       clearTimeout(a.timer);
@@ -454,12 +425,10 @@ export class AudioSession {
     a.idleTimer = setTimeout(check, idleMs);
   }
   capture(a, { frame, samples, voice, playback }) {
-    if (this.mic !== a || a.released) return;
+    if (this.mic !== a || a.released || a.transcribing) return;
     let energy = 0;
     for (const s of frame) energy += s * s;
-    const speech = a.config.manual
-      ? energy / 160 > 850 ** 2
-      : voice && energy / 160 > 65 ** 2;
+    const speech = voice && energy / 160 > 65 ** 2;
     a.level = speech ? Math.min(10, a.level + 1) : 0;
     a.frames.push(frame);
     // Keep 300 ms locally while the network lane is closed.
@@ -469,14 +438,14 @@ export class AudioSession {
     if (!speech) a.speaking = false;
     if (a.level >= threshold || a.speaking) {
       if (!a.speaking) {
-        if (this.out?.local) this.stopOutput();
         a.speaking = true;
         this.ui.mark("onset");
         if (a.last && a.t.text) this.pauses.observe(performance.now() - a.last);
       }
       if (!a.id) {
         a.id = crypto.randomUUID();
-        this.watchIdle(a);
+        if (a.config.provider === "OpenRouter") a.recorded = 0;
+        else this.watchIdle(a);
         this.ui.micState?.("reconnecting");
         radio(a, "open");
         // The host queues these bytes and subsequent packets until provider ready.
@@ -489,35 +458,52 @@ export class AudioSession {
       a.restore = setTimeout(() => this.duck(false), 350);
     }
     if (a.id && a.frames.length >= 8) this.flush(a);
+    // Whisper accepts whole utterances. End each on local silence, or at the recording limit.
+    if (
+      a.id &&
+      a.config.provider === "OpenRouter" &&
+      (a.recorded + a.frames.length >= 6000 ||
+        performance.now() - a.last > (this.ui.settings().patient ? 1500 : 850))
+    ) {
+      this.finishRecording(a);
+    }
   }
   flush(a) {
     if (!a.frames.length) return;
+    if (a.config.provider === "OpenRouter") a.recorded += a.frames.length;
     const data = new Int16Array(a.frames.length * 160);
     a.frames.forEach((frame, i) => data.set(frame, 160 * i));
     a.frames = [];
     radio(a, "write", new Uint8Array(data.buffer));
   }
-  release() {
-    const a = this.mic;
-    if (!a?.config.manual || a.released) return;
-    if (!a.node) return this.closeMic();
-    a.released = true;
+  finishRecording(a) {
+    if (a.transcribing) return;
     this.flush(a);
-    this.disconnect(a);
+    a.transcribing = true;
     radio(a, "finish");
-    if (interruption(a.t.text) !== "stop") this.prepareAck(a);
+    this.ui.live("Transcribing…");
+  }
+  finishListening() {
+    const a = this.mic;
+    if (!a || a.released) return;
+    if (!a.node || !a.id || (!a.last && !a.t.text)) return this.closeMic();
+    a.released = true;
+    clearTimeout(a.timer);
+    clearTimeout(a.idleTimer);
+    this.disconnect(a);
+    bridge.send("handsFree", false);
     this.ui.listening(false);
-    this.ui.live("Finalizing…");
     if (a.t.parts.length && !a.t.partial && performance.now() - a.last > 300)
       return this.commit(a);
+    this.finishRecording(a);
     a.deadline = setTimeout(
       () => {
-        if (a === this.mic) {
-          this.closeMic();
-          this.ui.notice("No final transcript. Review any captured draft.");
-        }
+        if (this.mic !== a) return;
+        if (a.t.parts.length && !a.t.partial) return this.commit(a);
+        this.closeMic();
+        this.ui.notice("No final transcript. Review any captured draft.");
       },
-      a.config.provider === "OpenRouter" ? 31000 : 2400,
+      a.config.provider === "OpenRouter" ? 31000 : 2600,
     );
   }
   disconnect(a) {
@@ -528,6 +514,7 @@ export class AudioSession {
       a.node.port.postMessage("close");
       a.node.port.close();
       a.node.disconnect();
+      a.node = null;
     }
     if (a.ctx !== this.out?.ctx) a.ctx?.close();
     a.ctx = null;
@@ -535,7 +522,6 @@ export class AudioSession {
   closeMic(preserve = true) {
     const a = this.mic;
     if (!a) return;
-    if (preserve && this.out?.local) this.stopOutput();
     this.mic = null;
     clearTimeout(a.timer);
     clearTimeout(a.deadline);
@@ -544,7 +530,7 @@ export class AudioSession {
     this.disconnect(a);
     a.frames = [];
     if (a.id) radio(a, "close");
-    if (!a.config.manual) bridge.send("handsFree", false);
+    if (!a.released) bridge.send("handsFree", false);
     this.duck(false);
     if (preserve && a.t.text) this.ui.draft(a.t.text);
     a.t.clear();
@@ -554,11 +540,13 @@ export class AudioSession {
   commit(a) {
     if (this.mic !== a || !a.t.text) return;
     const text = a.t.text;
+    const lastVoice = a.last;
     a.t.clear();
-    if (a.config.manual) this.closeMic(false);
+    if (a.released) this.closeMic(false);
+    else a.last = 0;
     this.ui.live("");
     this.duck(false);
-    this.ui.submit(text, "voice", false, a.last);
+    this.ui.submit(text, "voice", false, lastVoice);
   }
   asr(m) {
     const a = this.mic;
@@ -569,7 +557,7 @@ export class AudioSession {
       return;
     }
     if (m.event === "ready") {
-      if (!a.config.manual) this.ui.micState?.("connected");
+      if (!a.released) this.ui.micState?.("connected");
       return;
     }
     clearTimeout(a.timer);
@@ -579,13 +567,26 @@ export class AudioSession {
       return;
     }
     this.ui.live(text);
+    if (
+      a.config.provider === "OpenRouter" &&
+      m.event === "final" &&
+      !a.released
+    ) {
+      radio(a, "close");
+      a.id = null;
+      a.transcribing = false;
+      a.t = new Transcript();
+      a.t.parts = [text];
+      a.level = 0;
+      a.speaking = false;
+      this.ui.micState?.("idle");
+    }
     const action = interruption(text);
-    if (this.out?.local && (action === "stop" || m.event === "resume"))
-      this.stopOutput();
-    if ((this.out && !this.out.local) || this.ui.busy()) {
+    if (this.out || this.ui.busy()) {
       if (action === "cue") {
         this.duck(false);
         if (["end", "final"].includes(m.event)) {
+          if (a.released) return this.closeMic(false);
           a.t.clear();
           this.ui.live("");
         }
@@ -595,26 +596,18 @@ export class AudioSession {
     }
     if (action === "stop") {
       if (["end", "final"].includes(m.event)) {
+        if (a.released) return this.closeMic(false);
         a.t.clear();
         this.ui.live("");
       }
       return;
     }
-    if (
-      m.event === "likely" &&
-      !a.config.manual &&
-      action === "take" &&
-      this.pauses.delay(text, this.ui.settings().patient) <= 800
-    )
-      this.prepareAck(a);
     if (!text || !["end", "final"].includes(m.event)) return;
     this.ui.mark("stable");
-    if (a.config.manual) {
-      if (a.released) {
-        if (a.config.provider === "Gemini")
-          a.timer = setTimeout(() => this.commit(a), 260);
-        else this.commit(a);
-      }
+    if (a.released || a.config.provider === "OpenRouter") {
+      if (a.config.provider === "Gemini")
+        a.timer = setTimeout(() => this.commit(a), 260);
+      else this.commit(a);
       return;
     }
     const gap = this.pauses.delay(text, this.ui.settings().patient);

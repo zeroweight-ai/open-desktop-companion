@@ -3,6 +3,49 @@ const { spawn } = require("node:child_process"),
   { createInterface } = require("node:readline");
 const hermes = require("./hermes.cjs");
 const { dialogue, promptFor, validEdit } = require("./dialogue.cjs");
+const direct = {
+  Claude: { base: "https://api.anthropic.com/v1", model: "claude-sonnet-4-6" },
+  DeepSeek: { base: "https://api.deepseek.com", model: "deepseek-flash" },
+};
+
+function imageParts({ images = [], frame, frameSource }) {
+  if (!Array.isArray(images) || images.length + Number(!!frame) > 5)
+    throw Error();
+  const parts = [],
+    ids = new Set();
+  for (const { id, url } of images) {
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 1 ||
+      ids.has(id) ||
+      typeof url !== "string" ||
+      url.length > 4000000 ||
+      !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(url)
+    )
+      throw Error();
+    ids.add(id);
+    parts.push(
+      { type: "text", text: "[Image #" + id + "]" },
+      { type: "image_url", image_url: { url } },
+    );
+  }
+  if (frame) {
+    const earlier = ["earlier camera", "earlier screen"].includes(frameSource);
+    const kind = ["screen", "earlier screen"].includes(frameSource)
+      ? "screenshot"
+      : "camera snapshot";
+    parts.push(
+      {
+        type: "text",
+        text: earlier
+          ? "[Buffered " + kind + " from an earlier turn, not live]"
+          : "[Fresh " + kind + "]",
+      },
+      { type: "image_url", image_url: { url: frame, detail: "auto" } },
+    );
+  }
+  return parts;
+}
 let worker, pending, active, cleanup;
 function configure(home, enabled, privateMode) {
   if (!enabled) hermes.shutdown();
@@ -63,8 +106,9 @@ function stop() {
 }
 async function run(req, home, key, send, demo, prompt) {
   stop();
-  const full = req.hermes !== false && !demo;
-  if (!full) warm(home);
+  const cli = !demo && req.provider === "Claude" && req.method === "account";
+  const full = !cli && req.hermes !== false && !demo;
+  if (!full && !cli) warm(home);
   const controller = (active = new AbortController());
   const timer = setTimeout(
     () => {
@@ -74,30 +118,49 @@ async function run(req, home, key, send, demo, prompt) {
         pending = null;
       }
     },
-    full ? 900000 : 60000,
+    full ? 900000 : cli ? 180000 : 60000,
   );
   let seq = 0,
-    refinePending = !demo && req.source === "voice";
-  const emit = dialogue((kind, text) => {
-    if (active !== controller) return;
-    send("agent", { id: req.id, kind, text, seq: ++seq });
-    if (refinePending && (kind === "delta" || kind === "tool")) {
-      refinePending = false;
-      void refine(req, key, send);
-    }
-    if (kind === "error" || kind === "auth") cleanup?.abort();
-  });
+    refinePending = !demo && !cli && req.source === "voice";
+  const emit = dialogue(
+    (kind, text) => {
+      if (active !== controller) return;
+      send("agent", { id: req.id, kind, text, seq: ++seq });
+      if (refinePending && (kind === "delta" || kind === "tool")) {
+        refinePending = false;
+        void refine(req, key, send);
+      }
+      if (kind === "error" || kind === "auth") cleanup?.abort();
+    },
+    req.source,
+    req.history?.at(-1)?.text,
+  );
   try {
     if (
       req.frame &&
       (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(req.frame) ||
-        req.frame.length > 500000)
+        req.frame.length > 4000000)
     )
       throw Error();
-    const instructions = promptFor(req.history, req.source);
+    const parts = imageParts(req);
+    const instructions =
+      require("./characters.cjs").instructions(req.profile) + promptFor();
+    if (!req.private && /^[a-f0-9-]{36}$/i.test(req.chatId))
+      req = { ...req, cacheKey: "zw-" + req.chatId };
+    if (cli) {
+      await require("./claude.cjs").run(
+        { ...req, parts, instructions },
+        controller.signal,
+        emit,
+      );
+      return;
+    }
+    const route = direct[req.provider];
+    if (route && req.method === "account")
+      return emit("auth", "Use an API key for this provider.");
     if (full) {
       await hermes.run(
-        { ...req, instructions },
+        { ...req, instructions, parts, route },
         home,
         key,
         emit,
@@ -120,15 +183,23 @@ async function run(req, home, key, send, demo, prompt) {
       );
     });
     if (demo) {
-      for (const token of ["Offline ", "replay ", "complete."]) {
+      if (req.simulateTool) {
+        await new Promise((resolve) => setTimeout(resolve, 1900));
+        emit("delta", "Để mình ");
+        emit("delta", "mở nhạc cho bạn nghe hen.");
+        emit("tool", "browser");
+        emit("toolComplete");
+      }
+      const tokens = ["Offline ", "replay ", "complete."];
+      if (req.source === "voice")
+        tokens.splice(1, 0, "[happy:double_", "nod] ");
+      for (const token of tokens) {
         await new Promise((r) => setTimeout(r, 60));
         emit("delta", token);
       }
     } else {
       body.messages[0].content += instructions;
-      if (
-        !(await streamChat(req, body, key, controller.signal, emit, req.frame))
-      )
+      if (!(await streamChat(req, body, key, controller.signal, emit, parts)))
         return;
     }
     emit("done");
@@ -139,21 +210,48 @@ async function run(req, home, key, send, demo, prompt) {
     if (active === controller) active = null;
   }
 }
-async function streamChat(req, body, key, signal, emit, frame) {
+async function streamChat(req, body, key, signal, emit, parts = []) {
   const provider = req.provider || "OpenAI";
   const plan = provider === "OpenAI" && req.method === "account";
   const router = provider === "OpenRouter";
   const secret = await key(provider, req.method).catch(() => null);
   if (!secret) return emit("auth", "Reconnect your chat provider in Settings.");
-  if (frame) {
+  if (parts.length) {
     const last = body.messages.at(-1);
-    last.content = [
-      { type: "text", text: last.content },
-      { type: "image_url", image_url: { url: frame, detail: "low" } },
-    ];
+    last.content = [{ type: "text", text: last.content }, ...parts];
   }
   let url = "https://api.openai.com/v1/chat/completions";
-  if (router) {
+  const route = direct[provider];
+  const claude = provider === "Claude";
+  if (claude) {
+    url = route.base + "/messages";
+    body.model = route.model;
+    delete body.store;
+    body.system = body.messages.shift().content;
+    body.max_tokens = 8192;
+    const last = body.messages.at(-1);
+    if (Array.isArray(last.content))
+      last.content = last.content.map(require("./claude.cjs").contentBlock);
+    // Do not pay to cache one-off images or transcription edits.
+    if (!req.private && body.messages.length > 1) {
+      if (!parts.length) body.cache_control = { type: "ephemeral" };
+      else {
+        const prior = body.messages.at(-2);
+        prior.content = [
+          {
+            type: "text",
+            text: prior.content,
+            cache_control: { type: "ephemeral" },
+          },
+        ];
+      }
+    }
+  } else if (route) {
+    url = route.base + "/chat/completions";
+    body.model = route.model;
+    delete body.store;
+    body.thinking = { type: "disabled" };
+  } else if (router) {
     url = "https://openrouter.ai/api/v1/chat/completions";
     body.model = "openai/gpt-4.1-mini";
   } else if (plan) {
@@ -169,17 +267,21 @@ async function streamChat(req, body, key, signal, emit, frame) {
               : {
                   type: "input_image",
                   image_url: part.image_url.url,
-                  detail: "low",
+                  detail: part.image_url.detail || "auto",
                 },
           )
         : m.content,
     }));
     delete body.messages;
   }
+  if (provider === "OpenAI" && req.cacheKey)
+    body.prompt_cache_key = req.cacheKey;
   const res = await fetch(url, {
     method: "POST",
     headers: {
-      Authorization: "Bearer " + secret,
+      ...(claude
+        ? { "x-api-key": secret, "anthropic-version": "2023-06-01" }
+        : { Authorization: "Bearer " + secret }),
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
@@ -215,16 +317,23 @@ async function streamChat(req, body, key, signal, emit, frame) {
         break;
       }
       const event = JSON.parse(data);
-      if (plan && event.type === "response.completed") {
+      if (
+        (plan && event.type === "response.completed") ||
+        (claude && event.type === "message_stop")
+      ) {
         done = true;
         break;
       }
       if (event.error || event.type === "response.failed") throw Error();
-      const token = plan
-        ? event.type === "response.output_text.delta"
-          ? event.delta
+      const token = claude
+        ? event.delta?.type === "text_delta"
+          ? event.delta.text
           : null
-        : event.choices?.[0]?.delta?.content;
+        : plan
+          ? event.type === "response.output_text.delta"
+            ? event.delta
+            : null
+          : event.choices?.[0]?.delta?.content;
       if (token) {
         total += token.length;
         if (total > 32000) throw Error();
@@ -269,9 +378,15 @@ Do not add requests, permissions or facts. Leave uncertain wording unchanged.`,
   };
   let result = "";
   try {
-    const ok = await streamChat(req, body, key, signal, (kind, text) => {
-      if (kind === "delta") result += text;
-    });
+    const ok = await streamChat(
+      { ...req, cacheKey: undefined },
+      body,
+      key,
+      signal,
+      (kind, text) => {
+        if (kind === "delta") result += text;
+      },
+    );
     const text = result.trim();
     if (
       ok &&

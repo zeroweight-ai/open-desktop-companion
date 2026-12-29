@@ -60,7 +60,7 @@ await packager({
   electronVersion: pkg.devDependencies.electron,
   extendInfo: {
     NSCameraUsageDescription:
-      "Send one requested photo to the selected chat provider for your visual question.",
+      "Share a camera image with your selected chat provider for visual requests.",
     NSMicrophoneUsageDescription:
       "Stream speech to your chosen transcription provider while Talk is active.",
   },

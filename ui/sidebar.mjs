@@ -1,0 +1,170 @@
+import chats from "../desktop/chats.cjs";
+const $ = (id) => document.getElementById(id);
+const wide = window.matchMedia("(min-width: 1080px)");
+export function sidebar({
+  select,
+  create,
+  rename,
+  remove,
+  defaultCharacter,
+  characterName,
+  image,
+  characters,
+}) {
+  const list = $("chatList"),
+    filter = $("chatSearch"),
+    menu = $("chatMenu");
+  let book,
+    editing,
+    collapsed = false;
+  function toggle(open) {
+    const desktop = wide.matches && document.body.dataset.layout === "full";
+    if (desktop) collapsed = !open;
+    document.body.classList.toggle("sidebarOpen", open);
+    document.body.classList.toggle("drawer", !desktop && open);
+    $("sidebarToggle").setAttribute("aria-expanded", String(open));
+    $("sidebar").inert = !open;
+    $("workspace").inert = !desktop && open;
+    if (!desktop && open) filter.focus();
+    if (!open && $("sidebar").contains(document.activeElement))
+      $("sidebarToggle").focus();
+  }
+  function layout() {
+    toggle(
+      wide.matches && document.body.dataset.layout === "full" && !collapsed,
+    );
+  }
+  function dismiss() {
+    if (document.body.classList.contains("drawer")) toggle(false);
+  }
+  function edit(chat) {
+    editing = chat;
+    $("chatTitle").value = chats.titleFor(chat);
+    menu.showModal();
+    $("chatTitle").select();
+  }
+  menu.onclose = () => {
+    editing = null;
+    $("chatTitle").value = "";
+  };
+  $("editChat").onsubmit = (e) => {
+    e.preventDefault();
+    const title = $("chatTitle").value.trim();
+    if (!title) return;
+    menu.close();
+    rename(editing, title);
+  };
+  $("dismissEdit").onclick = () => menu.close();
+  $("deleteChat").onclick = () => {
+    if (!confirm("Delete this chat and its messages? This cannot be undone."))
+      return;
+    menu.close();
+    remove(editing);
+  };
+  function showPreview(open, chat, preview) {
+    const name = open.querySelector("strong");
+    name.textContent = chat.title;
+    const line = open.querySelector("small");
+    line.textContent = preview || (chat.title ? "" : "New chat");
+    open.title = [chat.title, line.textContent].filter(Boolean).join("\n");
+  }
+  function draw() {
+    const query = filter.value.trim().toLocaleLowerCase();
+    list.replaceChildren();
+    for (const chat of book.chats) {
+      const preview = chats.previewFor(chat);
+      const title = chat.title || preview || "New chat";
+      if (
+        query &&
+        !title.toLocaleLowerCase().includes(query) &&
+        !chat.rows.some((row) => row.text.toLocaleLowerCase().includes(query))
+      )
+        continue;
+      const row = $("chatRow").content.firstElementChild.cloneNode(true);
+      const open = row.querySelector(".openChat");
+      showPreview(open, chat, preview);
+      const img = open.querySelector("img");
+      img.src = image(chat.character);
+      img.alt = characterName(chat.character);
+      if (chat.id === book.activeChat)
+        open.setAttribute("aria-current", "page");
+      open.onclick = () => {
+        dismiss();
+        select(chat);
+      };
+      const more = row.querySelector(".chatMore");
+      more.setAttribute("aria-label", "Rename or delete " + title);
+      more.onclick = () => edit(chat);
+      list.append(row);
+    }
+    if (!list.childElementCount) list.textContent = "No chats found";
+  }
+  const chooser = $("createChat");
+  const form = $("newChatForm");
+  $("newChat").onclick = () => {
+    const choices = form.querySelector(".characterChoices");
+    choices.replaceChildren();
+    for (const id of Object.keys(characters())) {
+      const label = document.createElement("label"),
+        img = new Image(),
+        radio = document.createElement("input");
+      img.src = image(id);
+      img.alt = "";
+      radio.type = "radio";
+      radio.name = "companion";
+      radio.required = true;
+      radio.value = id;
+      label.append(img, characterName(id), radio);
+      choices.append(label);
+    }
+    form.elements.companion.value = defaultCharacter();
+    chooser.showModal();
+    form.querySelector(":checked").focus();
+  };
+  $("cancelCreate").onclick = () => chooser.close();
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const character = form.elements.companion.value;
+    chooser.close();
+    filter.value = "";
+    dismiss();
+    create(character);
+  };
+  $("sidebarToggle").onclick = () =>
+    toggle(!document.body.classList.contains("sidebarOpen"));
+  $("collapse").onclick = () => toggle(false);
+  $("shade").onclick = dismiss;
+  wide.addEventListener("change", layout);
+  document.addEventListener("keydown", (e) => {
+    if (document.querySelector("dialog[open]") || e.isComposing) return;
+    if (e.key === "Escape") dismiss();
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      $("newChat").click();
+    }
+  });
+  filter.oninput = draw;
+  return {
+    layout,
+    dismiss,
+    stream(text) {
+      const open = list.querySelector(".openChat[aria-current]");
+      if (!open) return;
+      const preview = text
+        .trimStart()
+        .slice(0, 256)
+        .replace(/\s+/g, " ")
+        .slice(0, 96);
+      if (preview && open.querySelector("small").textContent !== preview)
+        showPreview(open, chats.activeChat(book), preview);
+    },
+    update(value) {
+      if (book !== value) filter.value = "";
+      book = value;
+      const current = chats.activeChat(book);
+      $("chatCharacter").textContent = characterName(current.character);
+      $("currentPortrait").src = image(current.character);
+      draw();
+    },
+  };
+}

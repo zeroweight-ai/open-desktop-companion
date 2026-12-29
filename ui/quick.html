@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" class="quick">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; object-src 'none'; base-uri 'none'"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <title>Message</title>
+  </head>
+  <body>
+    <div id="composer">
+      <textarea
+        id="input"
+        placeholder="Message…"
+        aria-label="Message"
+        maxlength="8000"
+        rows="1"
+      ></textarea>
+      <button class="primary" id="send" aria-label="Send message">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M12 20V4M5 11l7-7 7 7" />
+        </svg>
+      </button>
+    </div>
+    <script src="quick.js"></script>
+  </body>
+</html>

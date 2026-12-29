@@ -19,67 +19,208 @@ const actions = [
 const instructions = `
 Speak naturally. Start with a short, complete sentence. Usually send one message.
 When a separate follow-up feels natural, start it on a new line with a cue.
-Optionally prefix a message with [emotion:action], e.g. [happy:double_nod] Great idea!
+Place optional [emotion:action] cues before, within or after a sentence, e.g. I think [happy:double_nod] that works!
 Emotions: ${emotions.join(", ")}. Actions: ${actions.join(", ")}.
+Keep cue names in English in every language. Never translate or explain cues.
+When asked to nod, shake or tilt your head, perform the requested gesture with a cue.
+This is your own movement. No camera or image of the user is needed.
 Use cues sparingly to match meaning. Keep code and lists intact.
-The app announces tools automatically. Don't repeat those notices.
+Use the user's language and requested dialect throughout, including any brief lead-in.
+Answer like a person chatting with a friend. Lead with what they asked for.
+For a casual question, give the answer and at most one or two useful details in
+short connected sentences. Skip recaps, unnecessary statistics and stock follow-up questions.
+Avoid headings, bold labels, bullet lists and dash punctuation in conversation.
+Use commas or separate sentences. Preserve exact names, links, code and any format requested.
+The app handles waiting acknowledgments. Skip tool narration and start with the result.
 `;
 
-// Only recognize complete, allowlisted cues at line starts outside fenced code.
-// Keep a possible prefix private even when the provider streams one byte at a time.
-function dialogue(send) {
+// A direct request can arrive with no gesture metadata in the model reply.
+// Match whole commands, not questions about what the camera can see.
+function requestedGesture(text = "") {
+  const t = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replaceAll("đ", "d")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  const vn = t.match(
+    /^(?:dau |nao |thu |ok |yumi |mizune |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
+  );
+  const en = t.match(
+    /^(?:please |can you |could you |would you |yumi |mizune )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
+  );
+  const match = vn || en;
+  if (!match) return;
+  if (/^(lac|shake)/.test(match[1])) return "shake";
+  if (/^(nghieng|tilt)/.test(match[1])) return "tilt";
+  if (/^(hai|2|twice|two)/.test(match[2])) return "double_nod";
+  if (/^(cham|tu tu|slowly)/.test(match[2])) return "slow_nod";
+  return "nod";
+}
+
+// Keep partial tags out of both chat and speech, even across token boundaries.
+// A prefix introduces a message. A trailing cue belongs to the current one.
+function dialogue(send, source, question) {
+  const requested = requestedGesture(question);
+  const literal =
+    /\b(?:list|bullets?|markdown|verbatim|exactly|code|diff|yaml|dashes|transcribe)\b|liệt kê|danh sách|nguyên văn|gạch đầu dòng/iu.test(
+      question || "",
+    );
+  let performed = false,
+    narratedNod = false,
+    description = "";
   let pending = "",
     lineStart = true,
-    fenced = false,
+    fence = "",
+    inline = 0,
     hasText = false;
+  let separator = "",
+    splitParagraph = false;
   function write(text) {
+    if (!text) return;
+    if (separator) {
+      if (splitParagraph) boundary();
+      else if (hasText) text = separator + text;
+      separator = "";
+    }
     if (!hasText) text = text.trimStart();
     if (!text) return;
+    if (requested && !performed) {
+      send("message", { emotion: "neutral", action: requested });
+      performed = true;
+    }
     hasText = true;
     send("delta", text);
+    // Some models narrate a gesture instead of emitting the tag.
+    if (!performed && !fence && !inline) {
+      description = (description + text).slice(-96);
+      if (
+        /(?:^|[.!?,…]\s*)(?:em|mình|tôi|tui) (?:đang )?gật(?: đầu)? (?:đây|nè|lại trước|liền|bây giờ)|(?:^|[.!?,]\s*)i(?:['’]m| am) nodding\b/iu.test(
+          description,
+        )
+      ) {
+        narratedNod = true;
+        send("cue", { emotion: "neutral", action: "nod" });
+        performed = true;
+      }
+    }
   }
   function boundary(cue) {
+    separator = "";
+    description = "";
     if (hasText || cue) send("message", cue);
     hasText = false;
   }
   function drain(final) {
     while (pending) {
       if (lineStart) {
-        const prefix = pending.match(/^(\r?\n)*/)[0];
-        const rest = pending.slice(prefix.length);
-        if (
-          !final &&
-          (!rest ||
-            /^\x60{1,2}$/.test(rest) ||
-            (!fenced && /^\[[a-z_:]{0,32}$/.test(rest)))
-        )
-          return;
-        const tag = !fenced && rest.match(/^\[([a-z]+):([a-z_]+)\] */);
-        if (tag && emotions.includes(tag[1]) && actions.includes(tag[2])) {
-          boundary({ emotion: tag[1], action: tag[2] });
-          pending = rest.slice(tag[0].length);
-        } else {
-          if (
-            !fenced &&
-            prefix.indexOf("\n") !== prefix.lastIndexOf("\n") &&
-            rest
-          )
-            boundary();
-          else if (hasText && rest) write(prefix);
-          if (rest.startsWith("```")) fenced = !fenced;
-          pending = rest;
+        const prefix = pending.match(/^(?:\r?\n)*/)[0];
+        let rest = pending.slice(prefix.length);
+        if (!final && (!rest || /^ *(?:`{1,2}|~{1,2})?$/.test(rest))) return;
+        if (!literal && !fence) {
+          // Hold fragmented bullet prefixes until they can be distinguished from a negative number.
+          if (!final && /^ {0,3}[-–—][ \t]*$/.test(rest)) return;
+          rest = rest.replace(/^ {0,3}[-–—][ \t]+(?=\S)/u, "");
         }
+        const marker = rest.match(/^ {0,3}(```|~~~)/)?.[1];
+        separator = prefix;
+        splitParagraph = !fence && source !== "text" && /\n\r?\n/.test(prefix);
+        if (marker) {
+          if (!fence) fence = marker;
+          else if (marker === fence) fence = "";
+        }
+        inline = 0;
         lineStart = false;
+        pending = rest;
+        if (!pending) return;
       }
-      const i = pending.indexOf("\n");
-      if (i < 0) {
-        write(pending);
-        pending = "";
-      } else {
-        write(pending.slice(0, i));
-        pending = pending.slice(i);
-        lineStart = true;
+      const end = pending.indexOf("\n");
+      const line = end === -1 ? pending : pending.slice(0, end);
+      const complete = final || end !== -1;
+      let start = 0;
+      if (!fence) {
+        const tokens = /`+|\[|[ \t]*—[ \t]*|[ \t]+[–-][ \t]+/g;
+        for (let match; (match = tokens.exec(line));) {
+          const i = match.index;
+          if (line[i - 1] === "\\") continue;
+          if (line[i] === "`") {
+            if (!complete && tokens.lastIndex === line.length) {
+              write(line.slice(start, i));
+              pending = line.slice(i);
+              return;
+            }
+            if (!inline) inline = match[0].length;
+            else if (inline === match[0].length) inline = 0;
+            continue;
+          }
+          if (inline) continue;
+          if (line[i] !== "[") {
+            if (literal) continue;
+            if (!complete && tokens.lastIndex === line.length) {
+              write(line.slice(start, i));
+              pending = line.slice(i);
+              return;
+            }
+            if (match[0].includes("-") && /[0-9]/.test(line[tokens.lastIndex]))
+              continue;
+            write(line.slice(start, i));
+            if (hasText && !separator) write(", ");
+            start = tokens.lastIndex;
+            continue;
+          }
+          const tail = line.slice(i);
+          if (
+            !complete &&
+            tail.trimEnd().length <= 48 &&
+            /^\[[a-z_: \t]*\]?[ \t]*$/i.test(tail)
+          ) {
+            const before = line.slice(start, i).trimEnd();
+            write(before);
+            pending = line.slice(start + before.length);
+            return;
+          }
+          const tag = tail.match(/^\[([a-z]+)\s*:\s*([a-z_]+)\](?!\()/i);
+          if (!tag) continue;
+          const emotion = tag[1].toLowerCase(),
+            action = tag[2].toLowerCase();
+          if (!emotions.includes(emotion) || !actions.includes(action))
+            continue;
+          const before = line.slice(start, i);
+          write(before.trimEnd());
+          start = tokens.lastIndex = i + tag[0].length;
+          const after = line.slice(start);
+          // Prefix tags can supply an emotion. A later tag must not replay
+          // or replace a direct command already queued on the first words.
+          if ((requested && performed) || (narratedNod && action === "nod")) {
+            if (separator) boundary();
+            continue;
+          }
+          const cue = { emotion, action: requested || action };
+          performed = true;
+          if (!hasText || separator) boundary(cue);
+          else if (after.trim()) {
+            send("inlineCue", cue);
+            // Preserve the word separator when only the left side had a space.
+            if (/\s$/u.test(before) && /^[\p{L}\p{N}]/u.test(after)) write(" ");
+          } else send("cue", cue);
+        }
       }
+      const rest = line.slice(start);
+      // Defer trailing spaces so a tag in the next chunk can't leave a
+      // spurious speech segment or a trailing space in the transcript.
+      if (!complete && !fence && !inline) {
+        const text =
+          !literal && /[ \t][–-]$/.test(rest)
+            ? rest.slice(0, -1).trimEnd()
+            : rest.trimEnd();
+        write(text);
+        pending = rest.slice(text.length);
+        return;
+      }
+      write(rest);
+      pending = end === -1 ? "" : pending.slice(end);
+      lineStart = end !== -1;
     }
   }
   return (kind, text) => {
@@ -91,40 +232,33 @@ function dialogue(send) {
     if (kind === "done" || kind === "tool") drain(true);
     if (kind === "tool") {
       hasText = false;
+      description = "";
+      separator = "";
       lineStart = true;
-      fenced = false;
+      fence = "";
+      inline = 0;
     }
     send(kind, text);
   };
 }
 
-// A lightweight repetition check inspired by OnAir Manneri. Only send a
-// fixed hint, never promote conversation text into the system prompt.
-function promptFor(history, source) {
-  const prompt =
-    source === "voice"
-      ? instructions +
-        `
-This is Talk mode. The latest user message is raw speech recognition, an
-approximation of the sounds you heard. Use phonetic similarity and conversation
-context to understand likely words, homophones, names and punctuation. Don't
-assume every word is exact. Ask briefly if ambiguity affects intent, especially
-before acting on names, numbers, dates or negation. Answer directly without
-rewriting the transcript aloud. The app handles acknowledgments separately.
+// Keep provider instructions identical across text, voice, image and tool turns.
+// Variable evidence belongs next to its image at the end of the request.
+function promptFor() {
+  return (
+    instructions +
+    `
+Vary repeated openings. For speech transcripts, use phonetic similarity and
+conversation context to resolve recognition errors. Ask if ambiguity affects
+intent, especially names, numbers, dates and negation. Answer directly.
+Only a fresh camera or screen attachment shows the current view. A buffered
+image is a past observation, even if the user asks in present tense. Say it
+is from the earlier view when answering from it. Never imply ongoing access.
+Without pixels, rely on past descriptions for recall. Omitted images do not
+invalidate earlier observations. When topics change, answer the new request
+without revisiting prior visual details or camera access.
 `
-      : instructions;
-  const openings = history
-    .filter((m) => m.role === "assistant")
-    .slice(-2)
-    .map(
-      (m) => m.text.toLowerCase().match(/^[\p{L}’']+(?: [\p{L}’']+)?/u)?.[0],
-    );
-  return openings.length >= 2 &&
-    openings.at(-1) &&
-    openings.at(-1) === openings.at(-2)
-    ? prompt +
-        "Vary your opening. Avoid repeating the last two replies' lead-in."
-    : prompt;
+  );
 }
 // Reject rewrites and changes to critical details even if the editor ignores
 // its instructions. Punctuation and casing alone should always be acceptable.

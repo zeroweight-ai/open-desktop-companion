@@ -5,6 +5,8 @@ const { AsyncEntry } = require("@napi-rs/keyring");
 const auth = require("./auth.cjs");
 const providers = [
   "OpenAI",
+  "Claude",
+  "DeepSeek",
   "OpenRouter",
   "Deepgram",
   "Cartesia",
@@ -48,7 +50,10 @@ module.exports = function connections(home, smoke) {
     } catch {}
     return {
       keys,
-      accounts: accounts.filter((p) => data[p]),
+      accounts: [
+        ...accounts.filter((p) => data[p]),
+        ...(data.claudeLocal ? ["Claude"] : []),
+      ],
       models: data.OpenAI?.models || [],
     };
   }
@@ -80,7 +85,19 @@ module.exports = function connections(home, smoke) {
     }
     if (smoke || !providers.includes(p)) return false;
     try {
-      if (accounts.includes(p)) {
+      if (p === "Claude" && ["connect", "disconnect"].includes(kind)) {
+        cancel();
+        if (kind === "connect") {
+          const controller = (attempt = new AbortController());
+          const result = await require("./claude.cjs").connect(
+            controller.signal,
+          );
+          controller.signal.throwIfAborted();
+          attempt = null;
+          if (result !== "ready") return { claudeError: result };
+        }
+        write({ ...read(), claudeLocal: kind === "connect" });
+      } else if (accounts.includes(p)) {
         cancel();
         const data = read();
         if (kind === "connect") {

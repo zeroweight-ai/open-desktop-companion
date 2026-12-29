@@ -1,14 +1,17 @@
 const {
   app,
   BrowserWindow,
+  desktopCapturer,
   ipcMain,
   globalShortcut,
   Menu,
   Tray,
   nativeImage,
+  nativeTheme,
   screen,
   powerMonitor,
   session,
+  shell,
   systemPreferences,
 } = require("electron");
 const fs = require("node:fs"),
@@ -30,6 +33,7 @@ const motion = new MotionWorker((msg) => {
       "CPU animation unavailable. Using audio level for lip sync.",
     );
 });
+const chats = require("./chats.cjs");
 const smoke = process.argv.includes("--smoke");
 if (smoke)
   app.setPath(
@@ -37,6 +41,8 @@ if (smoke)
     fs.mkdtempSync(path.join(app.getPath("temp"), "zw-")),
   );
 const home = app.getPath("userData");
+const profiles = require("./characters.cjs");
+const avatars = require("./avatars.cjs")(home);
 const file = path.join(home, "companion.json");
 let state = {
   positions: {},
@@ -50,8 +56,33 @@ if (!smoke && fs.existsSync(file)) {
     fs.renameSync(file, file + ".damaged-" + Date.now());
   }
 }
+state.settings.characters ??= structuredClone(profiles.defaults);
 state.settings.hermes ??= true;
-let panel, avatar, tray, drag, quitting, media, radio;
+delete state.settings.acknowledge;
+for (const [role, fallback] of Object.entries({
+  llm: "OpenAI",
+  tts: "Gemini",
+  asr: "Deepgram",
+})) {
+  if (state.settings[role] !== "OpenRouter") continue;
+  state.settings[role] = fallback;
+  if (state.settings.methods) delete state.settings.methods[role];
+}
+chats.initialize(state, state.settings.character);
+let character = state.settings.incognito
+  ? state.settings.character
+  : chats.activeChat(state).character;
+function showCharacter(next) {
+  if (!Object.hasOwn(state.settings.characters, next) || next === character)
+    return;
+  character = next;
+  if (!smoke) load();
+}
+const themes = ["dark", "light", "system"];
+function applyTheme(theme = state.settings.theme) {
+  nativeTheme.themeSource = themes.includes(theme) ? theme : "light";
+}
+let panel, quick, avatar, tray, drag, quitting, media, radio;
 let probeId,
   probeEnded = false;
 function smokeAudio(emit) {
@@ -89,15 +120,24 @@ function promptAgent(kind, value, signal) {
   });
 }
 function prepareAgent() {
+  if (
+    !smoke &&
+    state.settings.llm === "Claude" &&
+    state.settings.methods?.llm === "account"
+  ) {
+    agent.configure(home, false);
+    return;
+  }
   if (smoke || !state.settings.hermes) agent.warm(home);
   if (!smoke)
     agent.configure(home, state.settings.hermes, state.settings.incognito);
 }
 function persist() {
-  if (smoke) return;
+  if (smoke) return true;
   try {
     fs.writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600 });
     fs.renameSync(file + ".tmp", file);
+    return true;
   } catch {
     send("notice", "Unable to save local data.");
   }
@@ -120,24 +160,72 @@ const options = {
     backgroundThrottling: false,
   },
 };
+// The renderer sends the animated mesh envelope in units of model height.
+// Use the display as a scale reference, leaving space for the floating input.
+let avatarExtent = { width: 1, height: 1 };
+function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
+  const d = display.workArea;
+  const reserve =
+    layout === "input"
+      ? inputHeight
+      : layout === "full" && panel.isVisible()
+        ? 136
+        : 0;
+  const available = Math.max(1, d.height - reserve);
+  const scale = Math.min(
+    d.height * 0.41,
+    d.width / avatarExtent.width,
+    available / avatarExtent.height,
+  );
+  const width = Math.min(
+    d.width,
+    Math.max(
+      layout === "input" ? 260 : 1,
+      Math.round(avatarExtent.width * scale),
+    ),
+  );
+  const height = Math.round(avatarExtent.height * scale);
+  const right = d.x + d.width - width,
+    bottom = d.y + available - height;
+  return {
+    x: Math.max(d.x, Math.min(right, position?.x ?? right - 20)),
+    y: Math.max(
+      d.y,
+      Math.min(bottom, position?.y ?? d.y + d.height - height - 24),
+    ),
+    width,
+    height,
+  };
+}
 function place(
   display = screen.getAllDisplays().find((d) => d.id === state.last) ||
     screen.getPrimaryDisplay(),
+  inputHeight,
 ) {
-  const { x, y, width, height } = display.workArea;
-  const bottomInset = layout === "full" && panel.isVisible() ? 136 : 0;
-  const p = state.positions[display.id] || {
-    x: x + width - 300,
-    y: y + height - 438,
-  };
-  avatar.setPosition(
-    Math.max(x, Math.min(x + width - 280, p.x)),
-    Math.max(y, Math.min(y + height - 414 - bottomInset, p.y)),
+  const bounds = avatarBounds(
+    display,
+    state.positions[display.id],
+    inputHeight,
   );
+  avatar.setBounds(bounds);
+  if (layout === "input")
+    quick.setBounds({
+      x: bounds.x,
+      y: bounds.y + bounds.height,
+      width: bounds.width,
+      height: inputHeight ?? quick.getSize()[1],
+    });
 }
-let layout = "full";
+let layout = "full",
+  settingsLayout;
 function arrange(next = layout) {
+  if (panel.isFullScreen()) {
+    panel.once("leave-full-screen", () => arrange(next));
+    panel.setFullScreen(false);
+    return;
+  }
   const display = screen.getDisplayMatching(avatar.getBounds());
+  const wasQuick = quick.isVisible();
   layout = next;
   place(display);
   const a = avatar.getBounds();
@@ -145,19 +233,16 @@ function arrange(next = layout) {
   const compact = next === "input";
   const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
   if (panel.isMaximized()) panel.unmaximize();
-  panel.setMinimumSize(compact ? 320 : 360, compact ? 70 : 440);
-  panel.setAlwaysOnTop(compact);
-  let bounds = d;
   if (compact) {
-    const frame = panel.getBounds().height - panel.getContentBounds().height;
-    const width = Math.min(356, d.width),
-      height = 64 + frame;
-    const x = clamp(a.x + (a.width - width) / 2, d.x, d.x + d.width - width);
-    const y = clamp(a.y, d.y, d.y + d.height - a.height - height - 6);
-    avatar.setPosition(x + (width - a.width) / 2, y);
     if (!avatar.isVisible()) avatar.showInactive();
-    bounds = { x, y: y + a.height + 6, width, height };
-  } else if (next === "small") {
+    panel.hide();
+    quick.show();
+    send("layout", layout);
+    return;
+  }
+  quick.hide();
+  let bounds = d;
+  if (next === "small") {
     const width = Math.min(444, d.width),
       height = Math.min(688, d.height);
     bounds = {
@@ -172,6 +257,7 @@ function arrange(next = layout) {
     };
   }
   panel.setBounds(bounds);
+  if (wasQuick) panel.show();
   send("layout", layout);
 }
 function open(settings = false) {
@@ -182,10 +268,12 @@ function open(settings = false) {
   panel.focus();
   send(settings ? "settings" : "focus");
 }
+let loadedCharacter;
 function load() {
+  loadedCharacter = character;
   avatar.setIgnoreMouseEvents(true, { forward: true });
   avatar.loadFile("dist/ui/avatar.html", {
-    search: state.settings.character + (smoke ? "&test" : ""),
+    search: character + (smoke ? "&test" : ""),
   });
 }
 let handsFree = false;
@@ -207,7 +295,10 @@ function setHandsFree(enabled) {
   tray?.setContextMenu(menu());
 }
 function hideChat() {
-  if (layout === "input") arrange("small");
+  if (layout === "input") {
+    quick.hide();
+    arrange("small");
+  }
   media = null;
   send("chatHidden");
   if (!avatar.isVisible()) {
@@ -226,7 +317,9 @@ function sleep() {
   send("sleep");
 }
 function hide() {
+  if (settingsLayout) settingsLayout.restoreAvatar = false;
   sleep();
+  quick.hide();
   panel.hide();
   avatar.hide();
 }
@@ -239,6 +332,7 @@ function menu() {
     {
       label: "Show companion",
       click: () => {
+        if (quick.isVisible()) return arrange();
         place();
         avatar.showInactive();
       },
@@ -249,19 +343,66 @@ function menu() {
   ]);
 }
 ipcMain.handle("request", async ({ sender }, kind, v) => {
+  if (
+    kind === "avatarData" &&
+    sender === avatar.webContents &&
+    v === loadedCharacter
+  ) {
+    const token = state.settings.characters[v]?.avatar;
+    return token ? avatars.read(token) : null;
+  }
   if (sender !== panel.webContents) return;
   if (smoke && kind === "checkBounds") {
-    const b = panel.getBounds(),
+    const b = (v === "input" ? quick : panel).getBounds(),
       a = avatar.getBounds();
     const d = screen.getDisplayMatching(a).workArea;
     console.log("Layout", v, b, d);
+    if (v === "input") {
+      const fits = await quick.webContents.executeJavaScript(`(() => {
+        const rect = document.getElementById("composer").getBoundingClientRect();
+        return rect.width === innerWidth && rect.height === innerHeight &&
+          document.getElementById("input").clientWidth > 100 &&
+          getComputedStyle(document.documentElement).backgroundColor === "rgba(0, 0, 0, 0)";
+      })()`);
+      if (!fits) throw Error("Floating input clipped or opaque");
+      for (const [text, height] of [
+        ["Wrapped words ".repeat(5), null],
+        ["line\n".repeat(10), 170],
+        ["Floating draft", 50],
+      ]) {
+        const fitsDraft = await quick.webContents
+          .executeJavaScript(`(async () => {
+          const field = document.getElementById("input");
+          field.value = ${JSON.stringify(text)};
+          field.dispatchEvent(new Event("input"));
+          const expected = document.getElementById("composer").offsetHeight;
+          for (let i = 0; i < 60 && innerHeight !== expected; i++)
+            await new Promise(resolve => setTimeout(resolve, 16));
+          return innerHeight === expected &&
+            (${height} === null ? expected > 50 && expected < 170 : expected === ${height}) &&
+            (expected !== 170 || field.scrollHeight > field.clientHeight);
+        })()`);
+        const field = quick.getBounds(),
+          anchor = avatar.getBounds();
+        if (
+          !fitsDraft ||
+          field.y !== anchor.y + anchor.height ||
+          field.y + field.height > d.y + d.height
+        )
+          throw Error("Floating input did not fit draft: " + field.height);
+      }
+    }
     if (
       panel.isFullScreen() ||
       layout !== v ||
       (v === "full" && Object.keys(d).some((k) => Math.abs(b[k] - d[k]) > 2)) ||
       (v === "small" && b.width > 444) ||
       (v === "input" &&
-        (b.y < a.y + a.height || b.y + b.height > d.y + d.height))
+        (panel.isVisible() ||
+          !quick.isVisible() ||
+          b.y !== a.y + a.height ||
+          b.y + b.height > d.y + d.height ||
+          b.x + b.width / 2 !== a.x + a.width / 2))
     )
       throw Error("Window bounds: " + v);
     return;
@@ -273,7 +414,17 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       ".build/" +
         (v === "chat"
           ? "empty"
-          : ["keys", "tts"].includes(v)
+          : [
+                "keys",
+                "tts",
+                "small",
+                "talk",
+                "messages",
+                "history",
+                "choose",
+                "claude",
+                "light",
+              ].includes(v)
             ? v
             : "settings") +
         ".png",
@@ -301,16 +452,22 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       motionStatus: motion.meta ? "ready" : motion.child ? "loading" : "error",
     };
   }
+  if (kind === "voices" && !smoke)
+    return require("./voices.cjs")(v, key).catch(() => null);
   if (kind === "connection") return connections.action(v.kind, v.provider);
   if (kind === "save") {
-    if (!["yumi", "mizune"].includes(v.settings.character)) return false;
-    if (smoke) return !Object.values(v.keys).some((key) => key.includes("•"));
+    const previous = state.settings;
+    let files;
     try {
-      for (const [name, value] of Object.entries(v.keys)) {
-        if (value === "") await ensure(name).deleteCredential();
-        else if (value) await ensure(name).setPassword(value);
-      }
-      const old = state.settings.character;
+      if (smoke && Object.values(v.keys).some((key) => key.includes("•")))
+        return false;
+      files = avatars.stage(previous.characters, v.settings, v.uploads);
+      if (!smoke)
+        for (const [name, value] of Object.entries(v.keys)) {
+          if (value === "") await ensure(name).deleteCredential();
+          else if (value) await ensure(name).setPassword(value);
+        }
+
       if (
         state.settings.hermes !== v.settings.hermes ||
         state.settings.incognito !== v.settings.incognito
@@ -319,13 +476,21 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       if (!state.settings.incognito && v.settings.incognito)
         agent.configure(home, false);
       state.settings = v.settings;
-      prepareAgent();
-      persist();
-      if (old !== state.settings.character) load();
-      return true;
+      if (!smoke) prepareAgent();
+      if (!persist()) throw Error();
     } catch {
+      state.settings = previous;
+      files?.rollback();
       return false;
     }
+    files.commit();
+    if (
+      previous.characters[character]?.avatar !==
+        state.settings.characters[character]?.avatar &&
+      !smoke
+    )
+      load();
+    return true;
   }
   if (
     !smoke &&
@@ -345,7 +510,36 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
   }
 });
 ipcMain.on("event", ({ sender }, kind, v) => {
+  if (sender === quick.webContents && quick.isVisible()) {
+    if (kind === "quickHeight" && Number.isInteger(v) && v >= 50 && v <= 170) {
+      const display = screen.getDisplayMatching(avatar.getBounds());
+      place(display, v);
+    }
+    if (kind === "dismiss") hideChat();
+    if (
+      ["draft", "quickMessage"].includes(kind) &&
+      typeof v === "string" &&
+      v.length <= 8000
+    )
+      send(kind, v);
+    return;
+  }
   if (sender === avatar.webContents) {
+    if (smoke && kind === "clipped") {
+      console.error("Clipped avatar", v);
+      app.exit(1);
+    }
+    if (
+      kind === "avatarSize" &&
+      v?.name === loadedCharacter &&
+      [v.width, v.height].every((n) => Number.isFinite(n) && n > 0 && n < 10)
+    ) {
+      avatarExtent = v;
+      if (!drag) place(screen.getDisplayMatching(avatar.getBounds()));
+      if (smoke)
+        console.log("Avatar fitted", loadedCharacter, avatar.getSize());
+      return;
+    }
     const p =
       kind === "down" || kind === "drag" ? screen.getCursorScreenPoint() : null;
     if (kind === "hit" && !drag)
@@ -356,7 +550,19 @@ ipcMain.on("event", ({ sender }, kind, v) => {
         dy = p.y - drag.p.y;
       if (drag.moved || Math.hypot(dx, dy) > 5) {
         drag.moved = true;
-        avatar.setPosition(drag.a.x + dx, drag.a.y + dy);
+        const display = screen.getDisplayNearestPoint(p);
+        const bounds = avatarBounds(display, {
+          x: drag.a.x + dx,
+          y: drag.a.y + dy,
+        });
+        avatar.setBounds(bounds);
+        if (quick.isVisible())
+          quick.setBounds({
+            x: bounds.x,
+            y: bounds.y + bounds.height,
+            width: bounds.width,
+            height: quick.getSize()[1],
+          });
       }
     }
     if (kind === "up" && drag) {
@@ -366,7 +572,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
         state.positions[d.id] = { x: a.x, y: a.y };
         state.last = d.id;
         place(d);
-        if (layout === "input" && panel.isVisible()) arrange();
+        if (quick.isVisible()) arrange();
         persist();
       } else open();
       drag = null;
@@ -374,6 +580,15 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     if (kind === "menu") menu().popup();
     if (kind === "broken")
       send("notice", "Avatar unavailable. Check WebGL2 and model files.");
+    if (kind === "singleNod" && smoke) {
+      console.log("Rendered nod and recovery from untagged Vietnamese request");
+      send("singleNod");
+    }
+    if (kind === "doubleNod" && smoke) {
+      console.log("Rendered two head dips and recoveries from streamed cue");
+      nodChecked = true;
+      finish();
+    }
     if (kind === "rendered" && smoke) verify(v);
     if (kind === "animated" && smoke && chatOK === "animating") {
       console.log("ONNX poses rendered", v);
@@ -396,26 +611,64 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       finish();
     }
   }
+  if (kind === "previewTheme" && settingsLayout) applyTheme(v);
+  if (kind === "preferences") {
+    if (v && !settingsLayout) {
+      settingsLayout = {
+        layout,
+        bounds: panel.getBounds(),
+        maximized: panel.isMaximized(),
+        restoreAvatar: avatar.isVisible(),
+      };
+      if (settingsLayout.restoreAvatar) avatar.hide();
+      if (
+        layout !== "full" ||
+        panel.getSize()[0] < 900 ||
+        panel.getSize()[1] < 660
+      )
+        arrange("full");
+    } else if (!v && settingsLayout) {
+      applyTheme();
+      const previous = settingsLayout;
+      if (layout !== previous.layout) arrange(previous.layout);
+      if (previous.maximized) panel.maximize();
+      else if (!panel.isFullScreen()) panel.setBounds(previous.bounds);
+      if (previous.restoreAvatar && !avatar.isVisible()) avatar.showInactive();
+      settingsLayout = null;
+      send("avatarVisible", avatar.isVisible());
+    }
+  }
+  if (kind === "link" && typeof v === "string" && URL.canParse(v)) {
+    const url = new URL(v);
+    if (["https:", "http:"].includes(url.protocol))
+      shell
+        .openExternal(url.href)
+        .catch(() => send("notice", "Could not open link."));
+  }
   if (kind === "answer" && question && v.token === question.token)
     question.finish(v.reply);
   if (kind === "handsFree" && (!v || panel.isVisible()))
     setHandsFree(v === true);
   if (kind === "micState" && handsFree && Object.hasOwn(micLabels, v))
     showMic(v);
+  if (kind === "draft" && quick.isVisible())
+    quick.webContents.send("update", "draft", v);
   if (kind === "layout") {
     if (v === "hidden") hideChat();
     else if (["full", "small", "input"].includes(v)) arrange(v);
   }
   if (kind === "motion" && avatar.isVisible()) motion.push(v);
   if (kind === "pose") pose(kind, v);
-  if (kind === "history" && ["yumi", "mizune"].includes(v.name)) {
-    state.history[v.name] = v.rows;
+  if (kind === "privateCharacter" && state.settings.incognito) showCharacter(v);
+  if (kind === "chat" && !state.settings.incognito && chats.update(state, v)) {
+    showCharacter(chats.activeChat(state).character);
     persist();
   }
-  if (kind === "agent" && (panel.isVisible() || handsFree))
+  if (kind === "agent" && (panel.isVisible() || quick.isVisible() || handsFree))
     agent.run(
       {
         ...v,
+        profile: state.settings.characters[character],
         hermes: state.settings.hermes,
         private: !!state.settings.incognito,
         provider: state.settings.llm || "OpenAI",
@@ -439,6 +692,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     kind === "radio" &&
     !smoke &&
     (panel.isVisible() ||
+      quick.isVisible() ||
       handsFree ||
       v.kind === "close" ||
       v.kind === "played")
@@ -461,23 +715,27 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     radio({
       ...v,
       testKey: undefined,
-      provider: state.settings[role],
+      provider: profiles.speech(state.settings, character)[role],
       method: state.settings.methods?.[role],
     });
   }
   if (kind === "hide") hide();
   if (kind === "layoutsChecked" && smoke) layoutsChecked.resolve();
   if (kind === "smoke" && smoke) {
+    console.log("Offline chat completed", v);
     chatOK = v;
     finish();
   }
 });
-let chatOK = false,
+let nodChecked = false,
+  chatOK = false,
   models = 0;
 const layoutsChecked = Promise.withResolvers();
 async function verify([name, count, total, point]) {
   // Moving the avatar window during the synthetic pointer probe resets hover.
   await layoutsChecked.promise;
+  if (avatarExtent.name !== name)
+    throw Error("Missing avatar measurements for " + name);
   const web = avatar.webContents;
   const move = async (x, y) => {
     web.sendInputEvent({ type: "mouseMove", x, y });
@@ -494,12 +752,18 @@ async function verify([name, count, total, point]) {
   if (!count || count >= total) return app.exit(1);
   models++;
   if (models === 1) {
-    state.settings.character = "mizune";
+    character = "mizune";
+    load();
+  } else if (models === 2) {
+    character = Object.keys(state.settings.characters).find(
+      (id) => state.settings.characters[id].avatar,
+    );
+    if (!character) throw Error("Missing imported avatar");
     load();
   } else finish();
 }
 async function finish() {
-  if (models === 2 && chatOK) {
+  if (models === 3 && chatOK) {
     if (chatOK === "typed") {
       send("checkVisibility");
       return;
@@ -509,10 +773,7 @@ async function finish() {
       chatOK = "animating";
       if (!handsFree || panel.isVisible() || !avatar.isVisible())
         return app.exit(1);
-      const readBadge = () =>
-        avatar.webContents.executeJavaScript(
-          "document.querySelector('#mic').getClientRects().length ? document.querySelector('#mic').dataset.state : null",
-        );
+      const colors = new Set();
       for (const state of [
         "connecting",
         "connected",
@@ -521,21 +782,29 @@ async function finish() {
         "connected",
       ]) {
         if (state !== "connecting") showMic(state);
-        if ((await readBadge()) !== state)
-          throw Error("Missing microphone badge: " + state);
+        const dot = await avatar.webContents.executeJavaScript(`(() => {
+          const el = document.getElementById("mic");
+          if (!el.offsetWidth || el.childElementCount) return null;
+          return { label: el.ariaLabel, color: getComputedStyle(el).backgroundColor };
+        })()`);
+        if (dot?.label !== micLabels[state] || dot.color === "rgba(0, 0, 0, 0)")
+          throw Error("Missing microphone dot for " + state);
+        colors.add(dot.color);
       }
+      if (colors.size !== Object.keys(micLabels).length)
+        throw Error("Microphone dot colors must be distinct");
       console.log("Hidden chat microphone states OK");
       send("motionProbe");
       return;
     }
-    if (chatOK !== "animated" || !probeEnded) return;
+    if (chatOK !== "animated" || !probeEnded || !nodChecked) return;
     setHandsFree(false);
     if (
       await avatar.webContents.executeJavaScript(
         "document.querySelector('#mic').getClientRects().length",
       )
     )
-      throw Error("Microphone badge still visible");
+      throw Error("Microphone dot still visible");
     open();
     if (!app.isPackaged) {
       for (const [win, id] of [
@@ -597,13 +866,55 @@ app.on("activate", () => {
 if (!smoke && !app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
+    applyTheme();
     radio = require("./playback.cjs")(
       path.join(home, "temporary-speech"),
       send,
       smoke ? smokeAudio : (emit) => require("./speech.cjs")(key, emit),
     );
     motion.warm();
+    session.defaultSession.setDisplayMediaRequestHandler(
+      async (request, respond) => {
+        if (
+          smoke ||
+          request.frame !== panel.webContents.mainFrame ||
+          !panel.isVisible() ||
+          !request.userGesture ||
+          !request.videoRequested ||
+          request.audioRequested
+        )
+          return respond({});
+        try {
+          const sources = await desktopCapturer.getSources({
+            types: ["screen", "window"],
+            thumbnailSize: { width: 0, height: 0 },
+          });
+          if (!panel.isVisible() || !sources.length) return respond({});
+          let chosen;
+          const picker = Menu.buildFromTemplate([
+            ...sources.map((source) => ({
+              label: source.name.replaceAll("&", "&&"),
+              click: () => {
+                chosen = source;
+              },
+            })),
+            { type: "separator" },
+            { label: "Cancel" },
+          ]);
+          picker.popup({
+            window: panel,
+            callback: () =>
+              respond(chosen && panel.isVisible() ? { video: chosen } : {}),
+          });
+        } catch {
+          respond({});
+        }
+      },
+      { useSystemPicker: !smoke },
+    );
     session.defaultSession.setPermissionRequestHandler((web, p, cb, d) => {
+      if (p === "display-capture")
+        return cb(!smoke && web === panel.webContents && panel.isVisible());
       const ok =
         web === panel.webContents &&
         panel.isVisible() &&
@@ -621,8 +932,8 @@ else
     });
     avatar = new BrowserWindow({
       ...options,
-      width: 280,
-      height: 414,
+      width: 1,
+      height: 1,
       transparent: true,
       frame: false,
       focusable: false,
@@ -631,22 +942,46 @@ else
       resizable: false,
       skipTaskbar: true,
     });
+    quick = new BrowserWindow({
+      ...options,
+      width: 1,
+      height: 50,
+      transparent: true,
+      frame: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      resizable: false,
+      skipTaskbar: true,
+      fullscreenable: false,
+    });
+    quick.loadFile("dist/ui/quick.html");
+    quick.on("close", (event) => {
+      if (!quitting) {
+        event.preventDefault();
+        hideChat();
+      }
+    });
     panel = new BrowserWindow({
       ...options,
       width: 444,
       height: 688,
-      fullscreenable: false,
+      fullscreenable: true,
       minWidth: 360,
       minHeight: 470,
       title: "ZeroWeight",
       icon: path.join(__dirname, "../dist/ui/app-icon.png"),
-      backgroundColor: "#f6f3ec",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0b0f" : "#faf7f3",
       autoHideMenuBar: true,
     });
     place();
     load();
     avatar.showInactive();
     panel.loadFile("dist/ui/index.html");
+    panel.on("enter-full-screen", () => {
+      layout = "full";
+      send("layout", layout);
+    });
+    panel.on("leave-full-screen", () => send("layout", layout));
     panel.once("ready-to-show", () => open());
     for (const event of ["show", "hide"])
       panel.on(event, () => {
@@ -660,6 +995,9 @@ else
       }
     });
     panel.webContents.on("render-process-gone", () => {
+      applyTheme();
+      if (settingsLayout?.restoreAvatar) avatar.showInactive();
+      settingsLayout = null;
       setHandsFree(false);
       agent.stop();
       motion.cancel();
@@ -668,6 +1006,7 @@ else
     });
     for (const event of ["hide", "show"])
       avatar.on(event, () => {
+        if (settingsLayout) return;
         const visible = event === "show";
         if (!visible) motion.cancel();
         pose("visible", visible);
@@ -692,7 +1031,7 @@ else
     for (const ev of ["display-removed", "display-metrics-changed"])
       screen.on(ev, () => {
         place();
-        if (panel.isVisible()) {
+        if (panel.isVisible() || quick.isVisible()) {
           arrange();
         }
       });

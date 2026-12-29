@@ -14,7 +14,7 @@
   <a href="https://github.com/zeroweight-ai/open-desktop-companion/issues/new/choose">Open an issue</a>
 </p>
 
-ZeroWeight is an AI desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, hold the microphone to talk, or hide the chat window and continue hands-free. Each character keeps a separate conversation.
+ZeroWeight is an AI desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, tap the microphone to talk, or hide the chat window and continue hands-free. Use the sidebar to find or start chats and choose a character for each conversation.
 
 **Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The full app requires external avatar models, the VTubify engine and motion assets. These inputs and packaged builds are excluded from this repository.
 
@@ -33,7 +33,7 @@ Try changing a conversation rule in [ui/core.mjs](ui/core.mjs) and running `node
 
 ## Run the app
 
-Check the [full build prerequisites](docs/guide.md#build-and-verify) before running setup. The [user guide](docs/guide.md#run-the-companion) covers provider selection, microphone modes, camera attachments and privacy controls.
+Check the [full build prerequisites](docs/guide.md#build-and-verify) before running setup. The [user guide](docs/guide.md#run-the-companion) covers Claude Code sign-in, hands-free voice chat, image attachments and privacy controls.
 
 **Before connecting a provider**, review [data sharing and costs](docs/guide.md#data-credentials-and-costs). Hermes Agent is enabled by default and can edit files and run commands with your OS permissions. Turn it off under **Settings → General → Hermes Agent** for chat only.
 

@@ -54,6 +54,72 @@ export class PauseModel {
     return target === 400 ? Math.max(350, Math.min(800, this.typical)) : target;
   }
 }
+// Keep local acknowledgments in the transcript but out of the model context.
+function acknowledgment(question, variant) {
+  const text = question.toLowerCase().normalize("NFC");
+  const vi =
+    /[ăâđêôơưạ-ỹàáãèéìíòóõùúý]|\b(?:xem|minh|giup|khong|tim kiem|bai gi|gan day|cho toi|mo youtube)\b/u.test(
+      text,
+    );
+  const youtube = /\byoutube\b/.test(text);
+  const lookup =
+    /\b(?:check|look up|search|find|latest|xem|kiem tra|tim)\b|tìm|kiểm tra|tra cứu/u.test(
+      text,
+    );
+  if (vi) {
+    if (/(?:mở|bật|phát) nhạc(?:\s|$)/u.test(text))
+      return "Để mình mở nhạc cho bạn nghe nha.";
+    if (youtube)
+      return variant
+        ? "Để mình coi thử trên YouTube nha."
+        : "Để mình xem trên YouTube nhé.";
+    if (lookup)
+      return variant ? "Để mình coi thử nha." : "Để mình xem chút nhé.";
+    return variant ? "Chờ mình chút nha." : "Cho mình một chút nhé.";
+  }
+  if (/[^\p{Script=Latin}\p{P}\p{N}\p{Z}\p{S}\s]/u.test(text)) return "";
+  if (youtube)
+    return variant ? "Let me check YouTube." : "I'll take a look on YouTube.";
+  if (lookup) return variant ? "Let me check." : "I'll take a look.";
+  return variant ? "Give me a second." : "One moment.";
+}
+// Once the app has spoken, hold only likely pre-tool lead-ins. The tool
+// boundary confirms that the short sentence was a preamble, not the answer.
+const leadIns = [
+  "để mình ",
+  "để tui ",
+  "để em ",
+  "để tôi ",
+  "để tớ ",
+  "cho mình một chút",
+  "chờ mình ",
+  "đợi mình ",
+  "let me ",
+  "i’ll ",
+  "i'll ",
+  "i will ",
+  "give me a ",
+  "one moment",
+  "just a moment",
+];
+function possibleLeadIn(text) {
+  const normalized = text.trimStart().toLowerCase();
+  if (
+    ["okay", "oke", "ừ", "dạ", "sure", "alright"].some((word) =>
+      word.startsWith(normalized),
+    )
+  )
+    return true;
+  const start = normalized.replace(
+    /^(?:ok(?:ay|e)?|ừ|dạ|sure|alright)[, !.]+/u,
+    "",
+  );
+  if (text.length > 180 || /[.!?…]\s*\S/u.test(start)) return false;
+  return leadIns.some(
+    (prefix) => prefix.startsWith(start) || start.startsWith(prefix),
+  );
+}
+
 export class Conversation {
   generation = 0;
   active = null;
@@ -76,7 +142,45 @@ export class Conversation {
     });
     if (this.trace.length > 1024) this.trace.shift();
   }
+  waitForReply(question, show) {
+    this.clearWait();
+    const id = this.generation;
+    this.waitTimer = setTimeout(() => {
+      if (this.generation !== id || !this.active || this.active.text) return;
+      const text = acknowledgment(question, this.lastVariant);
+      if (!text) return;
+      this.lastVariant = !this.lastVariant;
+      const { turn, source, character } = this.active;
+      this.rows.push({
+        turn,
+        source,
+        character,
+        role: "assistant",
+        acknowledgment: true,
+        text,
+      });
+      this.leadIn = "";
+      show(text);
+    }, 1500);
+  }
+  clearWait() {
+    clearTimeout(this.waitTimer);
+    this.waitTimer = undefined;
+  }
+  finishActivity(outcome) {
+    if (!this.activity) return;
+    const elapsed = Math.round(this.clock() - this.started);
+    Object.assign(this.activity, { outcome, elapsed });
+    for (const step of this.activity.steps) {
+      if (step.end == null)
+        Object.assign(step, { end: elapsed, state: "Stopped" });
+    }
+    this.activity = null;
+  }
   stop() {
+    this.leadIn = undefined;
+    this.finishActivity("Stopped");
+    this.clearWait();
     const a = this.active;
     this.generation++;
     if (a?.text) this.rows.push({ ...a, interrupted: true });
@@ -87,9 +191,45 @@ export class Conversation {
     this.stop();
     const turn = retry ? this.rows.at(-1).turn : crypto.randomUUID();
     if (!retry) this.rows.push({ turn, role: "user", source, text });
-    this.active = { role: "assistant", source, turn, text: "", seq: 0 };
+    else delete this.rows.at(-1).frameSource;
+    this.started = this.clock();
+    this.activity = this.rows.at(-1).activity = { steps: [] };
+    this.pendingFrame = null;
+    this.active = {
+      role: "assistant",
+      source,
+      turn,
+      text: "",
+      seq: 0,
+      character: this.character,
+    };
     this.mark("commit");
     return this.generation;
+  }
+  modelHistory() {
+    // Evict in batches so long chats retain a common prefix across turns.
+    const history = this.rows.filter((row) => !row.acknowledgment);
+    const start = Math.max(0, Math.ceil((history.length - 40) / 8) * 8);
+    const recent = history.slice(start);
+    return recent.map(({ role, text, frameSource, hasImages }, i) => {
+      // Keep the transcript verbatim in storage and the UI. Only annotate
+      // earlier turns in model context, never the current message.
+      if (role === "user" && i < recent.length - 1) {
+        const media = [];
+        if (frameSource === "camera") media.push("camera snapshot");
+        if (frameSource === "screen") media.push("screenshot");
+        if (frameSource === "earlier camera")
+          media.push("reused camera snapshot");
+        if (frameSource === "earlier screen") media.push("reused screenshot");
+        if (hasImages) media.push("uploaded images");
+        if (media.length)
+          text +=
+            "\n[Earlier attachment: " +
+            media.join(" and ") +
+            ". Image data omitted.]";
+      }
+      return { role, text };
+    });
   }
   refine({ id, original, text }) {
     if (id !== this.generation || !text?.trim()) return false;
@@ -111,14 +251,75 @@ export class Conversation {
     const a = this.active;
     if (!a || this.generation !== id || seq <= a.seq) return false;
     a.seq = seq;
-    if (kind === "toolComplete") return true;
+    if (
+      (kind === "delta" && text?.trim()) ||
+      ["error", "auth", "done"].includes(kind)
+    )
+      this.clearWait();
+    // Only record a frame once the provider produces output for this turn.
+    if (
+      this.pendingFrame &&
+      (kind === "delta" || kind === "tool" || kind === "message")
+    ) {
+      const question = this.rows.findLast((row) => row.role === "user");
+      if (question?.role === "user" && question.turn === a.turn)
+        question.frameSource = this.pendingFrame;
+      this.pendingFrame = null;
+    }
+    if (kind === "inlineCue") {
+      (a.inlineCues ??= []).push({ offset: a.text.length, cue: text });
+      return true;
+    }
+    if (kind === "cue") {
+      a.cue = text;
+      return true;
+    }
+    if (this.leadIn !== undefined) {
+      if (kind === "delta") {
+        text = this.leadIn + text;
+        if (possibleLeadIn(text)) {
+          this.leadIn = text;
+          return false;
+        }
+        this.leadIn = undefined;
+      } else if (kind === "tool") {
+        this.leadIn = "";
+      } else if (kind === "done" || kind === "message") {
+        if (this.leadIn) a.text = this.leadIn;
+        if (this.leadIn || kind === "done") this.leadIn = undefined;
+      }
+    }
+    const elapsed = Math.round(this.clock() - this.started);
+    if (kind === "tool") {
+      this.activity.steps.push({
+        id: text?.id,
+        name: text?.name || text,
+        label: text?.label,
+        start: elapsed,
+      });
+    }
+    if (kind === "toolComplete") {
+      const step = this.activity.steps.find(
+        (s) => s.end == null && s.id === text?.id,
+      );
+      if (step)
+        Object.assign(step, {
+          end: elapsed,
+          state: text?.failed ? "Failed" : "Finished",
+        });
+      return true;
+    }
     if (kind === "delta") {
-      if (!a.text) this.mark("token");
+      if (!a.text) {
+        this.activity.firstText ??= elapsed;
+        this.mark("token");
+      }
       a.text += text;
     } else if (kind === "message" || kind === "tool") {
       if (a.text) this.rows.push(a);
       this.active = {
         role: a.role,
+        character: a.character,
         source: a.source,
         turn: a.turn,
         seq,
@@ -127,8 +328,12 @@ export class Conversation {
       if (kind === "message" && text) this.active.cue = text;
     } else if (kind === "done") {
       if (a.text || this.rows.at(-1)?.role === "user") this.rows.push(a);
+      this.finishActivity("Completed");
       this.active = null;
-    } else this.stop();
+    } else {
+      this.finishActivity("Failed");
+      this.stop();
+    }
     return true;
   }
 }
@@ -140,108 +345,4 @@ export function spoken(text) {
     )
     .replace(/[\x60*_#~>|\[\]]/g, "")
     .trim();
-}
-
-// Local notices never include tool arguments, file paths or raw results.
-export class Updates {
-  constructor(show, clock = () => performance.now()) {
-    this.show = show;
-    this.clock = clock;
-  }
-  start(voiceText, hermes = true) {
-    this.stop();
-    this.last = -Infinity;
-    this.delegated = false;
-    this.count = this.completed = 0;
-    this.started = this.clock();
-    this.early = "";
-    if (
-      voiceText &&
-      hermes &&
-      !/\b(?:don't|don’t|do not|never|no need)\b/i.test(voiceText)
-    ) {
-      if (
-        /\b(?:what(?:'s|’s| is)? (?:the )?(?:current |local )?time|check (?:the )?(?:current )?(?:time|clock)|time is it|tell me the time)\b/i.test(
-          voiceText,
-        )
-      ) {
-        this.early = "clock";
-        this.show("Let me check the time.");
-      } else if (
-        /\b(?:search (?:for|online|the (?:web|internet)|on)|web search|(?:please|you) search|look (?:it |that )?up|google (?:it|that|the))\b/i.test(
-          voiceText,
-        )
-      ) {
-        this.early = "search";
-        this.show("Let me look that up.");
-      }
-    }
-    if (voiceText && !this.early) {
-      this.timer = setTimeout(() => {
-        this.show("Give me a moment.");
-        this.wait(10000);
-      }, 900);
-    } else this.wait(voiceText ? 10000 : 15000);
-  }
-  tool(name) {
-    const agent = /delegate|subagent|spawn_agent/.test(name);
-    const activity = agent
-      ? "another agent"
-      : /search/.test(name)
-        ? "a search tool"
-        : /browser|web_/.test(name)
-          ? "the browser"
-          : /terminal|shell/.test(name)
-            ? "the terminal"
-            : /file/.test(name)
-              ? "a file tool"
-              : "a tool";
-    this.count++;
-    if (
-      this.early &&
-      !agent &&
-      ((this.early === "search" && /search|browser|web_/.test(name)) ||
-        (this.early === "clock" && /time|clock|terminal/.test(name)))
-    ) {
-      this.activity = activity;
-      this.last = this.clock();
-      if (!this.timer) this.wait(10000);
-      return;
-    }
-    if (
-      this.count === 1 ||
-      (activity !== this.activity && this.clock() - this.last >= 8000) ||
-      (agent && !this.delegated)
-    ) {
-      this.show(
-        agent
-          ? "I’m asking another agent to help."
-          : "I’m using " + activity + ".",
-      );
-      this.last = this.clock();
-      this.activity = activity;
-      this.wait(15000);
-    }
-    this.delegated ||= agent;
-    if (!this.timer) this.wait(15000);
-  }
-  wait(ms) {
-    this.stop();
-    this.timer = setTimeout(() => {
-      const seconds = Math.round((this.clock() - this.started) / 1000);
-      this.show(
-        this.count > 1
-          ? `I’ve heard back from ${this.completed} of ${this.count} tool calls so far.`
-          : this.count === 1 && !this.completed
-            ? `I’m still waiting for ${this.activity === "another agent" ? "the other agent" : "the tool"} to respond.`
-            : `I’m still working on your reply after ${seconds} seconds.`,
-      );
-      this.last = this.clock();
-      this.wait(30000);
-    }, ms);
-  }
-  stop() {
-    clearTimeout(this.timer);
-    this.timer = null;
-  }
 }
