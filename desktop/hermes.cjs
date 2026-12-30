@@ -130,6 +130,7 @@ async function run(req, home, key, send, signal, prompt) {
         character: req.character,
         instructions: req.instructions,
         cacheKey: req.cacheKey,
+        task: req.task,
         history: req.history,
         parts: req.parts,
         route: req.route,

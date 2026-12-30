@@ -112,6 +112,10 @@
           <strong id="chatCharacter"></strong>
           <small id="status" role="status"></small>
         </div>
+        <button id="bond" class="quiet" popovertarget="bondCard">
+          <span id="bondHearts" class="hearts" aria-hidden="true"></span
+          ><span id="bondScore"></span>
+        </button>
         <span class="grow"></span>
         <button
           id="view"
@@ -143,6 +147,20 @@
         <hr />
         <button id="speaker">Show companion</button>
       </div>
+      <section id="bondCard" aria-labelledby="bondLevel" popover>
+        <div id="bondBanner">
+          <img id="bondPortrait" alt="" />
+          <h2 id="bondLevel" tabindex="-1"></h2>
+          <div class="hearts" aria-hidden="true"></div>
+          <p id="bondNext"></p>
+        </div>
+        <div id="bondNotes">
+          <h3 id="bondTitle"></h3>
+          <ul id="bondList"></ul>
+          <p id="bondEmpty"></p>
+          <button type="button" id="bondReset" class="quiet">Start over</button>
+        </div>
+      </section>
       <div id="update" class="bar" role="status" hidden>
         <span></span>
         <button id="installUpdate" class="primary"></button>

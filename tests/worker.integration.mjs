@@ -6,6 +6,8 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import agent from "../desktop/agent.cjs";
+import bonds from "../desktop/bonds.cjs";
+import profiles from "../desktop/characters.cjs";
 const home = mkdtempSync(path.join(tmpdir(), "zw-worker-"));
 const request = (id) => ({
   id,
@@ -346,7 +348,9 @@ test("OpenAI shares a per-chat cache key and stable prefix without replaying ima
       {
         ...request(100 + i),
         hermes: false,
-        chatId,
+        // Later chats with the same character reuse the cached prompt.
+        chatId: i === 2 ? crypto.randomUUID() : chatId,
+        characterId: "yumi",
         private: i === 3,
         frameSource,
         frame: frameSource ? "data:image/jpeg;base64,YQ==" : undefined,
@@ -358,7 +362,7 @@ test("OpenAI shares a per-chat cache key and stable prefix without replaying ima
   }
   assert.equal(calls.length, 4);
   for (const call of calls.slice(0, 3)) {
-    assert.equal(call.prompt_cache_key, "zw-" + chatId);
+    assert.equal(call.prompt_cache_key, "zw-yumi");
     assert.deepEqual(call.messages[0], calls[0].messages[0]);
   }
   assert.equal(calls[3].prompt_cache_key, undefined);
@@ -367,4 +371,131 @@ test("OpenAI shares a per-chat cache key and stable prefix without replaying ima
     /Buffered camera snapshot.*not live/,
   );
   assert.doesNotMatch(JSON.stringify(calls[2]), /image_url|base64/);
+});
+
+function companions() {
+  const records = {};
+  const bond = (id) => (records[id] ??= bonds.create());
+  return {
+    records,
+    characters: profiles.defaults,
+    bond,
+    note: (id, note) => bonds.note(bond(id), note),
+    talked: (id) => bonds.talked(bond(id)),
+  };
+}
+const openAI = (text) =>
+  new Response(
+    "data: " +
+      JSON.stringify({ choices: [{ delta: { content: text } }] }) +
+      "\n\ndata: [DONE]\n\n",
+  );
+
+test("a character remembers alone, asks another one and reads the app guide", async (t) => {
+  t.after(() => agent.quit());
+  const shared = companions(),
+    calls = [],
+    events = [];
+  bonds.note(shared.bond("zera"), {
+    kind: "remember",
+    about: "secret",
+    text: "party on Friday",
+  });
+  const replies = [
+    "Let me ask her!\n[remember name: Linh]\n[ask zera: How do I bake?]\nShe says no.",
+    "[happy:nod] Use butter! [remember name: Wrong]",
+    "Zera says use butter.",
+    "Let me check.\n[guide: voice]",
+    "Open Settings, then Voice.\n[guide: again]",
+  ];
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    calls.push(JSON.parse(opts.body));
+    return openAI(replies[calls.length - 1]);
+  });
+  const run = (text) =>
+    agent.run(
+      {
+        ...request(1),
+        history: [{ role: "user", text }],
+        chatId: crypto.randomUUID(),
+        characterId: "yumi",
+        profile: profiles.defaults.yumi,
+        companions: shared,
+        hermes: false,
+      },
+      home,
+      async () => "fake",
+      (_, event) => events.push(event),
+    );
+  await run("I'm Linh. Ask Zera how to bake.");
+  const shown = () =>
+    events
+      .filter((e) => e.kind === "delta")
+      .map((e) => e.text)
+      .join("|");
+  assert.equal(shown(), "Let me ask her!|Zera says use butter.");
+  assert.equal(events.filter((e) => e.kind === "done").length, 1);
+  assert.equal(events.find((e) => e.kind === "tool").text.name, "Asking zera");
+  const system = calls.map((call) => call.messages[0].content);
+  assert.match(system[1], /Your name is Zera[\s\S]*party on Friday/);
+  assert.doesNotMatch(system[0] + system[2], /party on Friday/);
+  assert.equal(calls[1].prompt_cache_key, "zw-zera");
+  assert.match(calls[2].messages.at(-1).content, /Zera answered: Use butter!/);
+  // The second pass only adds to the first, so its prefix is cached.
+  assert.deepEqual(calls[2].messages.slice(0, 2), calls[0].messages);
+  assert.equal(shared.records.yumi.memories[0].text, "Linh");
+  assert.equal(shared.records.zera.memories.length, 1);
+  assert.equal(shared.records.zera.score, 1, "being asked changes nothing");
+
+  events.length = 0;
+  await run("How do I set up voice?");
+  assert.equal(shown(), "Let me check.|Open Settings, then Voice.");
+  assert.equal(calls.length, 5, "one lookup round per message");
+  assert.match(calls[3].messages[0].content, /name: Linh/, "a new chat knows");
+  assert.doesNotMatch(calls[3].messages[0].content, /Fixing problems/);
+  assert.match(calls[4].messages.at(-1).content, /Fixing problems/);
+});
+
+test("Claude caches the character apart from the relationship, and private chats keep nothing", async (t) => {
+  t.after(() => agent.quit());
+  const shared = companions(),
+    calls = [];
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    calls.push(JSON.parse(opts.body));
+    return new Response(
+      "data: " +
+        JSON.stringify({
+          type: "content_block_delta",
+          delta: { type: "text_delta", text: "Hi!\n[remember name: Linh]" },
+        }) +
+        '\n\ndata: {"type":"message_stop"}\n\n',
+    );
+  });
+  const run = (extra) =>
+    agent.run(
+      {
+        ...request(1),
+        provider: "Claude",
+        chatId: crypto.randomUUID(),
+        characterId: "yumi",
+        profile: profiles.defaults.yumi,
+        companions: shared,
+        hermes: false,
+        ...extra,
+      },
+      home,
+      async () => "fake",
+      () => {},
+    );
+  await run({ private: true });
+  assert.deepEqual(shared.records, {});
+  assert.equal(typeof calls[0].system, "string");
+  assert.doesNotMatch(calls[0].system, /YOU AND THE USER/);
+  await run();
+  await run();
+  const [, before, after] = calls.map((call) => call.system);
+  assert.equal(before.length, 2);
+  assert.ok(before.every((block) => block.cache_control && block.text));
+  assert.deepEqual(before[0], after[0]);
+  assert.match(after[1].text, /name: Linh/);
 });

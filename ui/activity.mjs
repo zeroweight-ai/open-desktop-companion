@@ -65,7 +65,7 @@ export function activityView(activity, live) {
     line(
       action(step),
       [
-        step.label ? "Browser" : "",
+        step.label && step.name === "browser_exec" ? "Browser" : "",
         step.state || (live ? "Running" : "Interrupted"),
         step.end != null ? duration(step.end - step.start) : "",
       ]

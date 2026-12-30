@@ -2,7 +2,10 @@ const { spawn } = require("node:child_process"),
   path = require("node:path"),
   { createInterface } = require("node:readline");
 const hermes = require("./hermes.cjs");
-const { dialogue, promptFor, validEdit } = require("./dialogue.cjs");
+const { dialogue, validEdit, withoutCues } = require("./dialogue.cjs");
+const { notes } = require("./notes.cjs");
+const companion = require("./companion.cjs");
+const bonds = require("./bonds.cjs");
 const direct = {
   Claude: { base: "https://api.anthropic.com/v1", model: "claude-sonnet-4-6" },
   DeepSeek: { base: "https://api.deepseek.com", model: "deepseek-flash" },
@@ -132,21 +135,93 @@ function stop() {
   pending?.reject();
   pending = null;
 }
+// Who is talking, and the changing part of their prompt. `companions` comes from
+// the main process and gives access to one character's record at a time.
+function persona(req, id = req.characterId) {
+  const { characters = {}, bond } = req.companions || {};
+  const profile = id === req.characterId ? req.profile : characters[id];
+  const record = req.private ? undefined : bond?.(id);
+  return companion.build({
+    name: profile?.name || req.character,
+    profile,
+    characters,
+    bond:
+      record &&
+      (id === req.characterId && req.chatId
+        ? bonds.snapshot(req.chatId, record, req.history)
+        : bonds.describe(record)),
+  });
+}
+const cacheKey = (id) => "zw-" + id;
+
+// Another character answers from their own personality and memory. Only the
+// question and the answer pass between them.
+async function consult(req, { about, text }, key, signal) {
+  const characters = req.companions?.characters || {};
+  const wanted = about.toLowerCase();
+  const id = Object.keys(characters).find(
+    (id) =>
+      id !== req.characterId && characters[id].name.toLowerCase() === wanted,
+  );
+  if (!id) return { text: `There is no other companion named ${about}.` };
+  const { stable, bond } = persona(req, id);
+  let reply = "";
+  const listen = notes((kind, value) => {
+    if (kind === "delta") reply += value;
+  });
+  const ok = await streamChat(
+    {
+      ...req,
+      volatile: bond,
+      cacheKey: req.cacheKey && cacheKey(id),
+    },
+    {
+      model: "gpt-4.1-mini",
+      stream: true,
+      store: false,
+      messages: [
+        { role: "system", content: stable + bond },
+        {
+          role: "user",
+          content: `[${req.character}, another companion in the app, is asking you this for the user. Answer ${req.character} directly in a few sentences, in the language of the question. Use no cues or notes, and share only what the user would be comfortable with.]\n${text}`,
+        },
+      ],
+    },
+    key,
+    signal,
+    listen,
+  ).catch(() => false);
+  signal.throwIfAborted();
+  listen("done");
+  reply = withoutCues(reply).trim();
+  return ok && reply
+    ? { text: `${characters[id].name} answered: ${reply}` }
+    : {
+        text: `${characters[id].name} couldn’t answer just now.`,
+        failed: true,
+      };
+}
+
 async function run(req, home, key, send, demo, prompt) {
   stop();
   const full = req.hermes !== false && !demo;
   if (!full) warm(home);
   const controller = (active = new AbortController());
-  const timer = setTimeout(
-    () => {
-      controller.abort();
-      if (active === controller) {
-        pending?.reject();
-        pending = null;
-      }
-    },
-    full ? 900000 : 60000,
-  );
+  let timer;
+  const startTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        controller.abort();
+        if (active === controller) {
+          pending?.reject();
+          pending = null;
+        }
+      },
+      full ? 900000 : 60000,
+    );
+  };
+  startTimer();
   let seq = 0,
     refinePending = !demo && req.source === "voice";
   const emit = dialogue(
@@ -170,58 +245,109 @@ async function run(req, home, key, send, demo, prompt) {
     )
       throw Error();
     const parts = messageParts(req);
-    const instructions =
-      require("./characters.cjs").instructions(req.profile) + promptFor();
+    const { stable, bond } = persona(req);
+    // New chats with a character start with the same prompt, so they share a key.
     if (!req.private && /^[a-f0-9-]{36}$/i.test(req.chatId))
-      req = { ...req, cacheKey: "zw-" + req.chatId };
+      req = {
+        ...req,
+        cacheKey: cacheKey(req.characterId || req.chatId),
+        task: "zw-" + req.chatId,
+      };
     const route = direct[req.provider];
     if (route && req.method === "account")
       return emit("auth", "This service needs an API key.");
-    if (full) {
-      await hermes.run(
-        { ...req, instructions, parts, route, thinking: thinking(req) },
-        home,
-        key,
-        emit,
-        controller.signal,
-        prompt,
-      );
-      return;
-    }
-    const body = await new Promise((resolve, reject) => {
-      pending = { resolve, reject, id: req.id };
-      if (worker.stdin.writableLength > 1000000) throw Error();
-      worker.stdin.write(
-        JSON.stringify({
-          v: 1,
-          id: req.id,
-          character: req.character,
-          history: req.history,
-          model: "gpt-4.1-mini",
-        }) + "\n",
-      );
-    });
-    if (demo) {
-      if (req.simulateTool) {
-        emit("tool", "browser");
-        await new Promise((resolve) => setTimeout(resolve, 2900));
-        emit("delta", "Để mình ");
-        emit("delta", "mở nhạc cho bạn nghe hen.");
-        emit("tool", "browser");
-        emit("toolComplete");
+    // Resolves to what the character wants to look up, or null if it failed.
+    const pass = async (history, last) => {
+      const wanted = [];
+      let said = "",
+        finished = false;
+      const listen = notes((kind, value) => {
+        if (active !== controller) return;
+        if (kind === "note") {
+          if (!["ask", "guide"].includes(value.kind)) {
+            if (!req.private) req.companions?.note(req.characterId, value);
+          } else if (!last && wanted.length < 3) wanted.push(value);
+          return;
+        }
+        if (kind === "done") return (finished = true);
+        if (kind === "delta") {
+          // Anything after a question would be a guess at its answer.
+          if (wanted.length) return;
+          said += value;
+        }
+        emit(kind, value);
+      });
+      if (full)
+        await hermes.run(
+          {
+            ...req,
+            history,
+            instructions: stable + bond,
+            parts,
+            route,
+            thinking: thinking(req),
+          },
+          home,
+          key,
+          listen,
+          controller.signal,
+          prompt,
+        );
+      else {
+        const body = await buildRequest({ ...req, history });
+        if (demo) await replay(req, listen);
+        else {
+          body.messages[0].content += stable + bond;
+          if (
+            !(await streamChat(
+              { ...req, volatile: bond },
+              body,
+              key,
+              controller.signal,
+              listen,
+              parts,
+            ))
+          )
+            return null;
+        }
+        listen("done");
       }
-      const tokens = ["Offline ", "replay ", "complete."];
-      if (req.source === "voice")
-        tokens.splice(1, 0, "[happy:double_", "nod] ");
-      for (const token of tokens) {
-        await new Promise((r) => setTimeout(r, 60));
-        emit("delta", token);
-      }
-    } else {
-      body.messages[0].content += instructions;
-      if (!(await streamChat(req, body, key, controller.signal, emit, parts)))
-        return;
+      return finished ? { wanted, said } : null;
+    };
+    const reply = await pass(req.history);
+    if (!reply) return;
+    if (reply.wanted.length) {
+      const found = await Promise.all(
+        reply.wanted.map(async (note, i) => {
+          const id = "note-" + i,
+            asking = note.kind === "ask";
+          emit("tool", {
+            id,
+            name: asking ? "Asking " + note.about : "Reading the app guide",
+          });
+          const result = asking
+            ? await consult(req, note, key, controller.signal)
+            : { text: "App guide:\n" + companion.guide() };
+          emit("toolComplete", { id, failed: !!result.failed });
+          return result.text;
+        }),
+      );
+      startTimer();
+      const finished = await pass(
+        [
+          ...req.history,
+          { role: "assistant", text: reply.said.trim() || "…" },
+          {
+            role: "user",
+            text: `[From the app, not the user. This is what you looked up.\n\n${found.join("\n\n")}\n\nFinish your reply to the user’s last message with it, in their language. Don’t repeat what you already said, look anything up again or mention this message.]`,
+          },
+        ],
+        true,
+      );
+      if (!finished) return;
     }
+    if (!req.private && active === controller)
+      req.companions?.talked(req.characterId);
     emit("done");
   } catch {
     emit(
@@ -231,6 +357,33 @@ async function run(req, home, key, send, demo, prompt) {
   } finally {
     clearTimeout(timer);
     if (active === controller) active = null;
+  }
+}
+function buildRequest({ id, character, history }) {
+  return new Promise((resolve, reject) => {
+    pending = { resolve, reject, id };
+    if (worker.stdin.writableLength > 1000000) throw Error();
+    worker.stdin.write(
+      JSON.stringify({ v: 1, id, character, history, model: "gpt-4.1-mini" }) +
+        "\n",
+    );
+  });
+}
+// Offline stand-in for a provider.
+async function replay(req, emit) {
+  if (req.simulateTool) {
+    emit("tool", "browser");
+    await new Promise((resolve) => setTimeout(resolve, 2900));
+    emit("delta", "Để mình ");
+    emit("delta", "mở nhạc cho bạn nghe hen.");
+    emit("tool", "browser");
+    emit("toolComplete");
+  }
+  const tokens = ["Offline ", "replay ", "complete."];
+  if (req.source === "voice") tokens.splice(1, 0, "[happy:double_", "nod] ");
+  for (const token of tokens) {
+    await new Promise((r) => setTimeout(r, 60));
+    emit("delta", token);
   }
 }
 async function streamChat(req, body, key, signal, emit, parts = []) {
@@ -252,6 +405,18 @@ async function streamChat(req, body, key, signal, emit, parts = []) {
     body.model = route.model;
     delete body.store;
     body.system = body.messages.shift().content;
+    // Keep the character cached when only the relationship part changes.
+    if (!req.private && req.volatile !== undefined) {
+      const { volatile } = req;
+      const stable = volatile
+        ? body.system.slice(0, -volatile.length)
+        : body.system;
+      body.system = [stable, volatile].filter(Boolean).map((text) => ({
+        type: "text",
+        text,
+        cache_control: { type: "ephemeral" },
+      }));
+    }
     body.max_tokens = 8192;
     const last = body.messages.at(-1);
     if (Array.isArray(last.content))

@@ -28,10 +28,7 @@ test("custom characters keep their chat ID and isolate prompt, knowledge and voi
   assert.equal(profiles.speech(settings, id).voices.Deepgram, profile.voice.id);
   assert.equal(profiles.speech(settings, "yumi").tts, "Gemini");
   assert.match(profiles.instructions(profile), /Be brief.[\s\S]*holiday/);
-  assert.match(
-    profiles.instructions(settings.characters.yumi),
-    /You are Yumi[\s\S]*Zera is an energetic/,
-  );
+  assert.match(profiles.instructions(settings.characters.yumi), /You are Yumi/);
   assert.equal(profiles.instructions({ name: "Blank" }), "");
   const invalid = chats.newChat("missing");
   assert.equal(
@@ -51,7 +48,7 @@ test("built-in characters have fitting Gemini voices by default", () => {
   for (const id of Object.keys(profiles.defaults))
     assert.equal(
       profiles.speech(settings, id).voices.Gemini,
-      id === "ryo" ? "Puck" : "Sulafat",
+      id === "ryo" ? "Puck" : "Zephyr",
     );
   assert.equal(profiles.speech(settings, "custom").voices.Gemini, "Kore");
   // A chosen voice wins, and other services keep their own default.
@@ -65,7 +62,7 @@ test("every built-in character has notes that fit the settings form", () => {
     profiles.defaults,
   )) {
     assert.ok(new RegExp("^You are \\**" + name + "\\b").test(prompt), id);
-    assert.ok(prompt.length <= 6000, id);
+    assert.ok(prompt.length <= 900, id);
     assert.ok(knowledge.length <= 16000, id);
     assert.ok(!knowledge.includes("- " + name + " is"), id);
   }

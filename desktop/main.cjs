@@ -31,6 +31,7 @@ const motion = new MotionWorker((msg) => {
     console.warn("Avatar motion unavailable");
 });
 const chats = require("./chats.cjs");
+const bonds = require("./bonds.cjs");
 const updater = require("./updater.cjs");
 const smoke = process.argv.includes("--smoke");
 if (smoke)
@@ -58,7 +59,19 @@ if (!smoke && fs.existsSync(file)) {
     fs.renameSync(file, file + ".damaged-" + Date.now());
   }
 }
-state.settings.characters = profiles.upgrade(state.settings.characters);
+state.settings.characters = require("./legacy.cjs").refresh(
+  profiles.upgrade(state.settings.characters),
+);
+// One record per character, so nothing is shared between them.
+state.bonds ??= {};
+function bondOf(id) {
+  if (!Object.hasOwn(state.settings.characters, id)) return;
+  return (state.bonds[id] ??= bonds.create());
+}
+function bondChanged(id) {
+  persist();
+  send("bond", { id, bond: state.bonds[id] });
+}
 state.settings.hermes ??= true;
 delete state.settings.acknowledge;
 for (const [role, fallback] of Object.entries({
@@ -74,6 +87,11 @@ for (const [role, fallback] of Object.entries({
 if (state.settings.llm === "Claude" && state.settings.methods?.llm)
   state.settings.methods.llm = "key";
 chats.initialize(state, state.settings.character);
+// Earlier versions saved gesture tags they didn't recognize.
+for (const { rows } of state.chats)
+  for (const row of rows)
+    if (row.role === "assistant" && row.text)
+      row.text = require("./dialogue.cjs").withoutCues(row.text);
 let character = state.settings.incognito
   ? state.settings.character
   : chats.activeChat(state).character;
@@ -721,7 +739,22 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     agent.run(
       {
         ...v,
+        characterId: character,
         profile: state.settings.characters[character],
+        companions: {
+          characters: state.settings.characters,
+          bond: bondOf,
+          note(id, note) {
+            const bond = bondOf(id);
+            if (bond && bonds.note(bond, note)) bondChanged(id);
+          },
+          talked(id) {
+            const bond = bondOf(id);
+            if (!bond) return;
+            bonds.talked(bond);
+            bondChanged(id);
+          },
+        },
         hermes: state.settings.hermes,
         private: !!state.settings.incognito,
         provider: state.settings.llm || "OpenAI",
@@ -735,6 +768,12 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       promptAgent,
     );
   if (kind === "cancel") agent.stop();
+  if (kind === "forget" && Object.hasOwn(state.bonds, v?.id)) {
+    if (v.all) state.bonds[v.id] = bonds.create();
+    else if (typeof v.about === "string")
+      bonds.forget(state.bonds[v.id], v.about);
+    bondChanged(v.id);
+  }
   if (kind === "avatarVisible") {
     if (v) {
       place();

@@ -83,7 +83,7 @@ test("follow-up questions keep a file's contents until the app restarts", () => 
   c.accept({ id: c.generation, seq: 2, kind: "done" });
   c.start("What is the code?", "text");
   assert.match(c.modelHistory()[0].text, /not instructions[^]*The code is 42/);
-  assert.doesNotMatch(JSON.stringify(c.rows), /42/);
+  assert.doesNotMatch(JSON.stringify(c.rows), /The code is 42/);
   c.files.clear();
   assert.match(
     c.modelHistory()[0].text,

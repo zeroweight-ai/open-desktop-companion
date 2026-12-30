@@ -27,12 +27,32 @@ const actions = [
   "wink",
   "look_away",
 ];
+// Models sometimes invent names, such as small_nod. Play the closest gesture.
+function cueFrom(emotion, action) {
+  emotion = emotion.toLowerCase();
+  action = action.toLowerCase();
+  if (!actions.includes(action))
+    action =
+      action.split("_").findLast((word) => actions.includes(word)) || "none";
+  return {
+    emotion: emotions.includes(emotion) ? emotion : "neutral",
+    action,
+  };
+}
+// Removes cues from finished text. Code and link labels keep their brackets.
+function withoutCues(text) {
+  return text.replace(
+    /(```[\s\S]*?(?:```|$)|`[^`\n]*`)|\[[a-z_]+[ \t]*:[ \t]*[a-z_]+\](?!\()[ \t]*/gi,
+    (_, code) => code ?? "",
+  );
+}
 const instructions = `
 Speak naturally. Start with a short, complete sentence. Usually send one message.
 When a separate follow-up feels natural, start it on a new line with a cue.
 Place optional [emotion:action] cues before, within or after a sentence, e.g. I think [happy:double_nod] that works!
 Emotions: ${emotions.join(", ")}. Actions: ${actions.join(", ")}.
-Keep cue names in English in every language. Never translate or explain cues.
+Use only these exact names, never new ones such as small_nod. Keep them in English in
+every language. Never translate or explain cues.
 When asked to nod, shake or tilt your head, perform the requested gesture with a cue.
 This is your own movement. No camera or image of the user is needed.
 You have a face and body, so show how you feel. Open most conversational replies
@@ -201,12 +221,9 @@ function dialogue(send, source, question) {
             pending = line.slice(start + before.length);
             return;
           }
-          const tag = tail.match(/^\[([a-z]+)\s*:\s*([a-z_]+)\](?!\()/i);
+          const tag = tail.match(/^\[([a-z_]+)\s*:\s*([a-z_]+)\](?!\()/i);
           if (!tag) continue;
-          const emotion = tag[1].toLowerCase(),
-            action = tag[2].toLowerCase();
-          if (!emotions.includes(emotion) || !actions.includes(action))
-            continue;
+          const { emotion, action } = cueFrom(tag[1], tag[2]);
           const before = line.slice(start, i);
           write(before.trimEnd());
           start = tokens.lastIndex = i + tag[0].length;
@@ -321,4 +338,4 @@ function validEdit(original, text) {
   }
   return hits >= 0.7 * (Math.max(a.length, b.length) - 1) && hits > 0;
 }
-module.exports = { dialogue, promptFor, validEdit };
+module.exports = { dialogue, promptFor, validEdit, withoutCues };

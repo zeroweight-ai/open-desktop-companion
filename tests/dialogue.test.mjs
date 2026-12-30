@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dialogue, promptFor } from "../desktop/dialogue.cjs";
+import { dialogue, promptFor, withoutCues } from "../desktop/dialogue.cjs";
 import { Conversation, Transcript, sentences } from "../ui/core.mjs";
 import { reaction } from "../ui/reactions.mjs";
 
@@ -34,9 +34,9 @@ test("fragmented cues stay out of speech and history, retry removes the whole re
     assert.equal(c.rows.length, 1);
   }
 });
-test("requested lists, unknown tags and fenced examples stay literal", () => {
+test("requested lists and fenced examples stay literal", () => {
   const text =
-    "[link](example)\n- one\n- two\n```js\n[happy:nod] Hey\n\n```\n[unknown:shake] hi";
+    "[link](example)\n- one\n- two\n```js\n[happy:nod] Hey\n\n```\nhi";
   assert.equal(stream([...text], "Show me a list").rows[1].text, text);
 });
 test("the system prefix stays stable across repeated openings, voice and images", () => {
@@ -268,6 +268,26 @@ test("trailing Vietnamese double nod stays on its sentence across all stream spl
     assert.deepEqual(c.rows[1].cue, { emotion: "happy", action: "double_nod" });
     assert.equal(c.rows[2].cue, undefined);
   }
+});
+
+test("invented gesture tags are never shown and play the closest gesture", () => {
+  const next = "Chào Minh Anh. Rất vui được làm quen.";
+  for (const [tag, cue] of [
+    ["[happy:small_nod]", { emotion: "happy", action: "nod" }],
+    ["[very_happy: gentle_head_tilt]", { emotion: "neutral", action: "tilt" }],
+    ["[cheerful:wave]", { emotion: "neutral", action: "none" }],
+  ]) {
+    for (const chunks of [[...(tag + " " + next)], [tag + " " + next]]) {
+      const row = stream(chunks).rows[1];
+      assert.equal(row.text, next);
+      assert.deepEqual(row.cue, cue);
+    }
+    for (const text of [next + " " + tag, "Chào " + tag + " bạn"])
+      assert.doesNotMatch(stream([...text]).rows[1].text, /[[\]]/);
+    assert.equal(withoutCues(tag + " " + next), next);
+  }
+  const kept = "`[happy:nod]` [happy:nod](https://example.org) [Image #1]";
+  assert.equal(withoutCues(kept), kept);
 });
 
 test("inline tags in code and link labels remain literal", () => {

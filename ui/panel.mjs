@@ -8,6 +8,7 @@ import chats from "../desktop/chats.cjs";
 import { sidebar, confirmDelete } from "./sidebar.mjs";
 import { onboarding } from "./onboarding.mjs";
 import { tour } from "./tour.mjs";
+import { bondView } from "./bond.mjs";
 import { activityView } from "./activity.mjs";
 import { Conversation, fileText } from "./core.mjs";
 import { AudioSession, captureNode } from "./audio.mjs";
@@ -218,6 +219,16 @@ const audio = new AudioSession({
     $("drafts").append(row);
   },
 });
+const relationship = bondView({
+  name,
+  image,
+  send: (kind, value) => bridge.send(kind, value),
+});
+function showBond() {
+  $("bond").hidden = !!s.incognito;
+  if (s.incognito) $("bondCard").hidePopover();
+  relationship.show(current.character, state.bonds[current.character]);
+}
 function save(chat = current, deleted) {
   const patch = { chat, activeId: current.id, deleted };
   chats.update(book, patch, s.characters);
@@ -437,6 +448,7 @@ function render(scroll = true) {
   speakers.clear();
 
   input.placeholder = "Message " + name() + "…";
+  showBond();
   $("private").hidden = !s.incognito;
   if (!c.rows.length) {
     const div = document.createElement("div");
@@ -445,7 +457,14 @@ function render(scroll = true) {
     img.src = image();
     img.alt = "";
     const title = document.createElement("h2");
-    title.textContent = "Hi, I’m " + name() + ".";
+    const known = state.bonds[current.character];
+    title.textContent =
+      "Hi, I’m " +
+      name() +
+      "." +
+      (s.incognito || known?.score || known?.memories.length
+        ? ""
+        : " What should I call you?");
     div.append(img, title);
     if (prefs.ready("llm")) {
       const list = document.createElement("div");
@@ -1040,6 +1059,10 @@ bridge.on((kind, v) => {
     switchMode("text");
   }
   if (kind === "updater") showUpdate(v);
+  if (kind === "bond") {
+    state.bonds[v.id] = v.bond;
+    showBond();
+  }
   if (kind === "motion") audio.out?.motion?.receive(v);
   if (kind === "radio") {
     if (state.smoke && v.event === "done" && audio.out?.offset !== 72000)
@@ -1286,6 +1309,36 @@ if (state.smoke) {
     $("chatCharacter").matches("select,button")
   )
     throw Error("Read-only chat character");
+  const records = state.bonds;
+  state.bonds = {
+    ...records,
+    mizune: {
+      score: 46,
+      memories: [
+        { about: "name", text: "Linh" },
+        { about: "job", text: "Nurse, usually works nights" },
+      ],
+    },
+  };
+  showBond();
+  $("bond").click();
+  await bridge.ask("preview", "bond");
+  if (
+    $("bondScore").textContent !== "46" ||
+    $("bondHearts").querySelectorAll(".now").length !== 1 ||
+    $("bondLevel").textContent !== "Friend" ||
+    $("bondList").childElementCount !== 2 ||
+    !$("bondCard").matches(":popover-open")
+  )
+    throw Error("Relationship card");
+  document.documentElement.style.colorScheme = "dark";
+  state.bonds.mizune.score = 28;
+  showBond();
+  await bridge.ask("preview", "bond-dark");
+  document.documentElement.style.colorScheme = "";
+  $("bondCard").hidePopover();
+  state.bonds = records;
+  showBond();
   enterKey($("chatSearch"), "miền Tây");
   if ($("chatList").childElementCount !== 1) throw Error("Search chats");
   document.querySelector(".openChat").click();
@@ -1604,7 +1657,7 @@ if (state.smoke) {
   enterKey($("secret"), "test-value");
   document.querySelector('[data-tab="characters"]').click();
   $("characterList").firstElementChild.click();
-  if (!$("playVoice").title.includes("Sulafat"))
+  if (!$("playVoice").title.includes("Zephyr"))
     throw Error("Built-in character voice");
   $("profileVoice").click();
   if ($("voicePicker").hidden) throw Error("Voice picker missing");

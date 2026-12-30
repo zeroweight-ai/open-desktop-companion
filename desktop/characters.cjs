@@ -1,4 +1,4 @@
-const personas = require("./personas.cjs");
+const { personas, cast } = require("./personas.cjs");
 
 // New profiles start with the first character.
 const defaults = {
@@ -43,13 +43,13 @@ function portrait(id, profile) {
 // Gemini voices for characters without a voice of their own. They need no
 // migration, and people who speak through another service keep that service.
 const geminiVoices = {
-  yumi: "Sulafat",
-  mizune: "Sulafat",
-  zera: "Sulafat",
-  yukina: "Sulafat",
+  yumi: "Zephyr",
+  mizune: "Zephyr",
+  zera: "Zephyr",
+  yukina: "Zephyr",
   ryo: "Puck",
-  zyrelle: "Sulafat",
-  miyura: "Sulafat",
+  zyrelle: "Zephyr",
+  miyura: "Zephyr",
 };
 function defaultVoice(settings, id) {
   if (settings.tts !== "Gemini" || !Object.hasOwn(geminiVoices, id)) return;
@@ -77,7 +77,19 @@ function instructions(profile) {
   );
 }
 
+// Everyone in the app, for characters who mention or ask one another. Renamed
+// or replaced built-ins are listed by name only.
+function roster(characters = {}) {
+  return Object.entries(characters)
+    .map(([id, { name, avatar }]) => {
+      const known = !avatar && defaults[id]?.name === name && cast[id];
+      return "- " + name + (known ? ": " + known : "");
+    })
+    .join("\n");
+}
+
 module.exports = {
+  roster,
   defaults,
   upgrade,
   idle,

@@ -4,6 +4,10 @@
   font-weight: 300 900;
 }
 @font-face {
+  font-family: Dela;
+  src: url(fonts/dela-gothic-one-latin-400-normal.woff2) format("woff2");
+}
+@font-face {
   font-family: Jet;
   src: url(fonts/jetbrains-mono-latin-500-normal.woff2);
 }
@@ -354,6 +358,181 @@ header {
 }
 #status:empty {
   display: none;
+}
+.welcome h2 {
+  text-wrap: balance;
+}
+/* Hearts and the relationship card. Inked outlines, a hard shadow and halftone
+   dots, like the ZeroWeight banner. --tint is the character's own color. */
+#bond,
+#bondCard {
+  --outline: #1b1715;
+  --heart: #ff4f36;
+}
+#bond {
+  flex: none;
+  gap: 8px;
+  padding-inline: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.hearts {
+  display: flex;
+  gap: 2px;
+}
+.hearts svg {
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+.hearts path {
+  fill: light-dark(#ffffff, #3a3532);
+  stroke: none;
+}
+.hearts .fill {
+  fill: var(--heart);
+  clip-path: inset(var(--empty) 0 0);
+  transition: clip-path 0.5s ease-out;
+}
+.hearts .line {
+  fill: none;
+  stroke: light-dark(var(--outline), #f7f4f2);
+  stroke-width: 2;
+}
+#bond.rose .now {
+  animation: heart-pop 0.6s ease-out;
+}
+@keyframes heart-pop {
+  30% {
+    transform: scale(1.45) rotate(-10deg);
+  }
+  60% {
+    transform: scale(0.92) rotate(4deg);
+  }
+}
+#bondCard {
+  inset: auto;
+  position-area: bottom span-right;
+  position-try-fallbacks: bottom;
+  margin: 6px 0;
+  width: min(352px, calc(100vw - 32px));
+  max-height: calc(100dvh - 96px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--raised);
+  border: 2px solid var(--outline);
+  border-radius: 20px;
+  box-shadow: 5px 5px 0 light-dark(var(--outline), var(--tint));
+}
+#bondCard:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+#bondBanner {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  flex: none;
+  min-height: 152px;
+  padding: 20px 136px 18px 20px;
+  overflow: hidden;
+  color: var(--outline);
+  background: var(--tint);
+  border-bottom: 2px solid var(--outline);
+}
+/* Dots gather behind the character and clear out behind the words. */
+#bondBanner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(#ffffffb3 2px, transparent 2.5px) 0 0 / 11px 11px;
+  mask-image: linear-gradient(to right, transparent 45%, #000 80%);
+}
+#bondPortrait {
+  position: absolute;
+  right: -6px;
+  bottom: 0;
+  width: 156px;
+  height: 148px;
+  object-fit: cover;
+  object-position: 50% 0;
+}
+#bondBanner > :not(img) {
+  position: relative;
+}
+#bondLevel {
+  font:
+    400 25px/1.1 Dela,
+    Figtree,
+    sans-serif;
+  letter-spacing: 0;
+}
+#bondBanner .hearts {
+  gap: 3px;
+  margin: 12px 0 8px;
+}
+#bondBanner .hearts svg {
+  width: 23px;
+  height: 23px;
+}
+#bondBanner .hearts path:first-child {
+  fill: #ffffff;
+}
+#bondBanner .hearts .line {
+  stroke: var(--outline);
+}
+#bondNext {
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+#bondNotes {
+  min-height: 0;
+  padding: 16px 20px 12px;
+  overflow: auto;
+}
+#bondCard h3 {
+  font-size: 16px;
+}
+#bondList {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#bondList li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-right: -10px;
+  overflow-wrap: anywhere;
+}
+#bondList li > span {
+  min-width: 0;
+  padding-block: 7px;
+  line-height: 1.35;
+}
+#bondList strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+#bondList strong::first-letter {
+  text-transform: uppercase;
+}
+#bondEmpty {
+  margin-top: 4px;
+}
+#bondEmpty:empty {
+  display: none;
+}
+#bondReset {
+  margin: 4px 0 0 -14px;
 }
 #currentPortrait,
 .openChat img {
@@ -1784,6 +1963,7 @@ h4 {
   * {
     transition: none !important;
   }
+  #bond.rose .now,
   #setupBody {
     animation: none;
   }

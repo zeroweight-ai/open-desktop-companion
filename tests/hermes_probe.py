@@ -175,4 +175,10 @@ with tempfile.TemporaryDirectory() as folder:
                 history=[dict(role="user",text="Hello")],cacheKey=key,private=False))
     keys = [body.get("prompt_cache_key") for body in calls]
     assert len(keys) == 3 and keys[0] and keys[0] == keys[1] and keys[1] != keys[2], keys
+    # Characters keep their own memories, so Hermes must not offer its shared ones.
+    tools = {tool["function"]["name"] for tool in calls[0]["tools"]}
+    assert "write_file" in tools and not tools & {"memory", "session_search"}, tools
+    # The same prompt every turn is what lets providers reuse their cache.
+    assert calls[0]["messages"][0] == calls[1]["messages"][0] == calls[2]["messages"][0]
+    assert calls[0]["tools"] == calls[1]["tools"]
     os.chdir(root)
