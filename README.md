@@ -9,6 +9,8 @@
 
 ZeroWeight AI puts an animated anime character on your desktop. Type to her or talk out loud. She answers with her own voice, moves her lips and body as she speaks, and gets to know you over time.
 
+<p align="center"><img src="docs/images/app.webp" width="100%" alt="Mizune stands on a laptop desktop beside a chat window where she is talking with the user"></p>
+
 - **Talk hands-free.** Tap the microphone once and have a conversation. You can interrupt her.
 - **Keep her beside your work.** Hide the chat and she stays on screen, with or without a small message bar.
 - **Build a relationship.** Each character has her own memories of you and her own hearts to earn.
