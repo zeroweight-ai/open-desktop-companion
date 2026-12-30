@@ -85,3 +85,33 @@ test("offline, missing and malformed feeds never claim to be current", async () 
   const { updates } = setup({ send: reply("0.1.0") });
   assert.equal((await updates.check()).status, "current");
 });
+
+test("an installer that finds nothing falls back to the download page", async () => {
+  const installer = squirrel();
+  const { updates } = setup({ send: reply("0.2.0"), installer });
+  await updates.check();
+  installer.emit("update-not-available");
+  assert.equal(updates.state().status, "available");
+});
+
+test("Windows downloads from the feed folder and reopens after a silent install", async () => {
+  const fake = new EventEmitter();
+  fake.setFeedURL = (options) => (fake.options = options);
+  fake.checkForUpdates = async () => {
+    fake.checked = true;
+    return { downloadPromise: Promise.reject(Error("offline")) };
+  };
+  fake.quitAndInstall = (...args) => (fake.installed = args);
+  const installer = updater.windows(fake, "https://example.test/files");
+  const { updates } = setup({ send: reply("0.2.0"), installer });
+  assert.equal((await updates.check()).status, "downloading");
+  assert.equal(fake.checked, true);
+  assert.deepEqual(fake.options, {
+    provider: "generic",
+    url: "https://example.test/files",
+  });
+  fake.emit("update-downloaded");
+  assert.equal(updates.state().status, "ready");
+  await updates.install();
+  assert.deepEqual(fake.installed, [true, true]);
+});

@@ -188,6 +188,18 @@ function signed() {
   );
   return /^TeamIdentifier=(?!not set)/m.test(stderr || "");
 }
+function installer() {
+  if (process.platform !== "win32")
+    return signed() ? require("electron").autoUpdater : null;
+  // Only the installed copy has an uninstaller. A copied folder cannot update.
+  const folder = path.dirname(process.execPath);
+  const installed = fs.existsSync(
+    path.join(folder, "Uninstall ZeroWeight AI.exe"),
+  );
+  if (smoke || !app.isPackaged || !installed) return null;
+  const { autoUpdater } = require("../dist/windows-updater.cjs");
+  return updater.windows(autoUpdater, release.updates.feed);
+}
 const updates = updater({
   version: release.version,
   feed:
@@ -198,7 +210,7 @@ const updates = updater({
     process.arch +
     ".json",
   page: release.updates.page,
-  installer: signed() ? require("electron").autoUpdater : null,
+  installer: installer(),
   openPage: (page) => shell.openExternal(page),
   // quitAndInstall closes the windows itself, so stop background work first.
   beforeInstall: async () => {

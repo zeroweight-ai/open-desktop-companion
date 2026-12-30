@@ -1,6 +1,7 @@
 // Updates come from one static JSON file per platform, written by
 // scripts/release.mjs. A signed macOS build installs through Squirrel, which
-// accepts only builds with the same signature. Other builds link to the download.
+// accepts only builds with the same signature. Windows runs the new installer
+// silently after checking its hash. Other builds link to the download.
 const hour = 3600000;
 
 function newer(next, current) {
@@ -16,7 +17,7 @@ module.exports = function updater({
   version,
   feed,
   page,
-  installer, // Electron's autoUpdater, or null when this build cannot use it.
+  installer, // Electron's autoUpdater or the Windows one below, or null.
   openPage,
   beforeInstall,
   notify,
@@ -33,6 +34,10 @@ module.exports = function updater({
   }
   if (installer) {
     installer.on("update-downloaded", () => set("ready", state.version));
+    // The feed promised a version that the installer cannot see.
+    installer.on("update-not-available", () => {
+      if (state.status === "downloading") set("available", state.version);
+    });
     installer.on("error", () => {
       // Read-only folders and signature mismatches cannot update in place.
       canInstall = false;
@@ -85,3 +90,23 @@ module.exports = function updater({
   };
 };
 module.exports.newer = newer;
+
+// Gives electron-updater the shape of Electron's own autoUpdater.
+module.exports.windows = function windows(updater, base) {
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.disableWebInstaller = true;
+  updater.logger = null;
+  return {
+    on: (event, listener) => updater.on(event, listener),
+    setFeedURL: () => updater.setFeedURL({ provider: "generic", url: base }),
+    // Failures also arrive as "error" events.
+    checkForUpdates: () =>
+      void updater
+        .checkForUpdates()
+        .then((result) => result?.downloadPromise)
+        .catch(() => {}),
+    // Install without a wizard, then reopen the app.
+    quitAndInstall: () => updater.quitAndInstall(true, true),
+  };
+};

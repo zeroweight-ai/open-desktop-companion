@@ -141,10 +141,20 @@ Setup fetches pinned Hermes sources and CPython. The ordinary build uses the loc
 The app checks for a new version 10 seconds after launch and every six hours. People can also use **Settings → General → Check for updates**. Update checks fetch one public JSON file and send no account or chat data.
 
 1. Raise `version` in `package.json`.
-2. On each target, run `npm run release`. It packages the app and writes a ZIP and `update-<platform>-<arch>.json` to `release/updates`. Nothing is uploaded.
-3. Upload both files to a GitHub release. The script prints the command. Mark it as the latest release.
+2. On an Apple Silicon Mac, run `npm run release`, then `npm run release:win`. The Windows installer is built on the Mac from a pinned Windows Python and Windows packages. Nothing is uploaded.
+3. Upload every file in `release/updates` to one GitHub release and mark it as the latest. The script prints the command once both platforms are present and the macOS DMG is notarized. A release without one platform's files stops update checks on that platform.
 
-Automatic installs work on macOS only when both the installed app and the update are signed with the same Developer ID. The update downloads in the background and people choose when to restart. Unsigned builds and Windows show **Download update**, which opens the release page.
+| File                                 | Purpose                                                      |
+| ------------------------------------ | ------------------------------------------------------------ |
+| `ZeroWeight-<version>-arm64.dmg`     | First install on macOS                                       |
+| `ZeroWeight-<version>-*.zip`         | macOS update                                                 |
+| `ZeroWeight-Setup-<version>-x64.exe` | First install and update on Windows, with a `.blockmap` file |
+| `latest.yml`                         | Hash that the Windows updater checks before installing       |
+| `update-<platform>-<arch>.json`      | Version that the app checks                                  |
+
+On macOS, automatic installs work only when both the installed app and the update are signed with the same Developer ID. The app must be in a writable folder such as Applications. On Windows, they work for copies installed with the installer. The update downloads in the background and people choose when to restart. If they quit first, it installs then. Other builds show **Download update**, which opens the release page.
+
+The Windows installer is unsigned until a Windows code signing certificate is available, so SmartScreen warns on first install. An Apple certificate cannot sign it. Install, update and uninstall still need a test on a Windows computer.
 
 | Variable                           | Purpose                                                                                         |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |

@@ -3,12 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 const pkg = JSON.parse(fs.readFileSync("package.json"));
 const stage = fs.mkdtempSync(".build/package-");
-const binary =
-  "@napi-rs/keyring-" +
-  process.platform +
-  "-" +
-  process.arch +
-  (process.platform === "win32" ? "-msvc" : "");
+// Pass win32-x64 to package for Windows on a Mac, after scripts/windows.mjs.
+const host = process.platform + "-" + process.arch;
+const target = process.argv[2] || host;
+const [platform, arch] = target.split("-");
+const win = platform === "win32";
+const cross = target !== host;
+if (cross && target !== "win32-x64") throw Error("Cannot package " + target);
+const foreign = path.resolve(".build", target);
+const native = ["python", "deps", "agent-deps", "motion-deps"];
+const replaced = cross ? native.map((name) => path.join("dist", name)) : [];
+const binary = "@napi-rs/keyring-" + target + (win ? "-msvc" : "");
 for (const file of [
   "dist",
   "desktop",
@@ -20,13 +25,27 @@ for (const file of [
   "node_modules/simple-yenc",
   "node_modules/ws",
   "node_modules/@napi-rs/keyring",
-  "node_modules/" + binary,
+  ...(cross ? [] : ["node_modules/" + binary]),
 ]) {
   fs.cpSync(file, path.join(stage, file), {
     recursive: true,
     verbatimSymlinks: true,
+    filter: (from) =>
+      !replaced.includes(from) && path.basename(from) !== ".DS_Store",
   });
 }
+if (cross) {
+  for (const name of native)
+    fs.cpSync(path.join(foreign, name), path.join(stage, "dist", name), {
+      recursive: true,
+    });
+  fs.cpSync(
+    path.join(foreign, "keyring"),
+    path.join(stage, "node_modules", binary),
+    { recursive: true },
+  );
+}
+const feed = process.env.ZW_UPDATE_FEED || pkg.updates.feed;
 fs.writeFileSync(
   path.join(stage, "package.json"),
   JSON.stringify({
@@ -36,14 +55,13 @@ fs.writeFileSync(
     // Names the data folder and key storage. Changing it loses both.
     productName: "ZeroWeight",
     updates: {
-      feed: process.env.ZW_UPDATE_FEED || pkg.updates.feed,
+      feed,
       page: process.env.ZW_UPDATE_PAGE || pkg.updates.page,
     },
   }),
 );
 import icons from "png2icons";
 const png = fs.readFileSync("dist/ui/app-icon.png");
-const win = process.platform === "win32";
 const icon = path.resolve(".build/ZeroWeight." + (win ? "ico" : "icns"));
 fs.writeFileSync(
   icon,
@@ -63,7 +81,9 @@ function isCode(file) {
   fs.closeSync(fd);
   return machO.has(head.toString("hex"));
 }
-await packager({
+const [folder] = await packager({
+  platform,
+  arch,
   appVersion: pkg.version,
   ...(identity && {
     osxSign: {
@@ -88,6 +108,11 @@ await packager({
   prune: false,
   derefSymlinks: false,
   electronVersion: pkg.devDependencies.electron,
+  win32metadata: {
+    CompanyName: "ZeroWeight",
+    FileDescription: "ZeroWeight AI",
+    ProductName: "ZeroWeight AI",
+  },
   extendInfo: {
     NSCameraUsageDescription:
       "Share a camera image with your selected chat provider for visual requests.",
@@ -95,5 +120,11 @@ await packager({
       "Stream speech to your chosen transcription provider while Talk is active.",
   },
 });
+// The Windows updater reads its download folder name from this file.
+if (win)
+  fs.writeFileSync(
+    path.join(folder, "resources/app-update.yml"),
+    `provider: generic\nurl: ${JSON.stringify(feed)}\nupdaterCacheDirName: zeroweight-updater\n`,
+  );
 // The stage is a full copy of the app, so do not let them pile up.
 fs.rmSync(stage, { recursive: true, force: true });

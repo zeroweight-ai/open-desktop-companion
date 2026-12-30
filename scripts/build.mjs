@@ -125,6 +125,17 @@ await build({
   format: "cjs",
   platform: "node",
 });
+await build({
+  stdin: {
+    contents: 'export { autoUpdater } from "electron-updater";',
+    resolveDir: ".",
+  },
+  outfile: "dist/windows-updater.cjs",
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  external: ["electron"],
+});
 // Export Hermes's resolved core set, including its dependency overrides.
 if (process.argv.includes("--setup")) {
   run(
