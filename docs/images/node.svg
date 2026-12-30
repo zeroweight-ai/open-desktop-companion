@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="123" height="28" viewBox="0 0 123 28">
-  <title>Node 22.12+</title>
-  <rect width="123" height="28" rx="6" fill="#262520" stroke="#645e51"/>
-  <path transform="translate(8 5) scale(.8)" d="M8 5l-6 6 6 6 M14 5l6 6-6 6" fill="none" stroke="#ffc35a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="33" y="19" fill="#fffaf0" font-family="Arial,sans-serif" font-size="13" font-weight="bold">Node 22.12+</text>
-</svg>

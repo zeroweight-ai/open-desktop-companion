@@ -1,0 +1,210 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>README artwork</title>
+<!-- Source of the README banner, portraits and stickers. Each [data-file]
+     becomes one image. Render with: npm run art -->
+<style>
+  @font-face {
+    font-family: Dela;
+    src: url(../../ui/fonts/dela-gothic-one-latin-400-normal.woff2);
+  }
+  @font-face {
+    font-family: Figtree;
+    src: url(../../ui/fonts/figtree.woff2);
+    font-weight: 300 900;
+  }
+  :root {
+    --ink: #1b1715;
+    --yumi: #ffb3cb;
+    --mizune: #a9d3fb;
+    --kinako: #ffd166;
+    --yukina: #b9e2ee;
+    --cream: #f4c9a0;
+  }
+  body {
+    margin: 0;
+    width: 1600px;
+    color: var(--ink);
+    font-family: Figtree;
+  }
+  [data-file] {
+    display: block;
+  }
+  .title {
+    font: 92px Dela;
+    letter-spacing: -2px;
+    fill: #fff;
+    stroke: var(--ink);
+    stroke-width: 14px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+  /* The same lettering as .brandLine in ui/style.css, at twice the size. */
+  .name {
+    font: 15px Dela;
+    letter-spacing: 0.02em;
+    fill: #fff;
+    stroke: var(--ink);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    paint-order: stroke;
+  }
+  .line {
+    font: 700 29px Figtree;
+  }
+  .shadow {
+    fill: var(--ink);
+  }
+  /* The white edge keeps the ink visible on GitHub's dark theme. */
+  .portrait,
+  .sticker {
+    filter: drop-shadow(2px 0 #fff) drop-shadow(-2px 0 #fff)
+      drop-shadow(0 2px #fff) drop-shadow(0 -2px #fff);
+  }
+  .portrait {
+    position: relative;
+    width: 300px;
+    height: 306px;
+    overflow: hidden;
+  }
+  .portrait div {
+    position: absolute;
+    inset: 6px 16px 16px 6px;
+    border: 5px solid var(--ink);
+    border-radius: 56px;
+    box-shadow: 8px 8px 0 var(--ink);
+    overflow: hidden;
+    background: color-mix(in oklab, var(--tint) 30%, #fff);
+  }
+  .portrait img {
+    position: absolute;
+    left: 50%;
+    top: 10px;
+    width: 340px;
+    translate: -50%;
+  }
+  .sticker {
+    width: max-content;
+    padding: 4px 9px 9px 4px;
+  }
+  .sticker span {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 44px;
+    padding: 0 18px 0 14px;
+    font-size: 23px;
+    font-weight: 800;
+    background: var(--tint);
+    border: 3px solid var(--ink);
+    border-radius: 24px;
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .sticker svg {
+    width: 26px;
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>
+
+<svg
+  data-file="banner"
+  width="1600"
+  height="600"
+  viewBox="0 0 1600 600"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <defs>
+    <!-- A white edge, like a die-cut sticker. -->
+    <filter id="cut" x="-5%" y="-5%" width="110%" height="110%">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="4" />
+      <feComponentTransfer result="edge">
+        <feFuncR type="linear" slope="0" intercept="1" />
+        <feFuncG type="linear" slope="0" intercept="1" />
+        <feFuncB type="linear" slope="0" intercept="1" />
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="edge" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="panels"></g>
+</svg>
+
+<div id="portraits"></div>
+<div id="stickers"></div>
+
+<script type="module">
+  const cast = ["mizune", "kinako", "yumi", "yukina"];
+  const cover = (id) => `../../models/${id}/${id}.cover.webp`;
+  // Mizune's own colors: the title sits on her blue, and she leans out of a
+  // pink panel. Panel edges tilt to the right like a manga page.
+  const [head, foot, lean] = [96, 590, 70];
+  const quad = (left, right) =>
+    `M${left} ${foot}L${left + lean} ${head}H${right}V${foot}Z`;
+  const words = `M10 ${foot}V${head}H${890 + lean}L890 ${foot}Z`;
+  const frame = quad(906, 1590);
+  const line =
+    'fill="none" stroke="var(--ink)" stroke-width="8" stroke-linejoin="round"';
+  const panel = (id, shape, color) => `
+    <clipPath id="${id}"><path d="${shape}"/></clipPath>
+    <g clip-path="url(#${id})"><path d="${shape}" fill="${color}"/></g>
+    <path d="${shape}" ${line}/>`;
+  const title = [
+    ["Open Desktop", 300],
+    ["Companion", 412],
+  ];
+  const letters = (style, dx, dy) =>
+    title
+      .map(
+        ([text, y]) =>
+          `<text class="title ${style}" x="${70 + dx}" y="${y + dy}">${text}</text>`,
+      )
+      .join("");
+  document.getElementById("panels").innerHTML = `
+    <path d="${words}${frame}" fill="#fff" stroke="#fff" stroke-width="18" stroke-linejoin="round"/>
+    ${panel("left", words, "var(--mizune)")}
+    ${panel("right", frame, "var(--yumi)")}
+    <clipPath id="stand"><path d="M0-20H1600V${foot}H0Z"/></clipPath>
+    <g clip-path="url(#stand)"><image href="${cover("mizune")}" x="940" y="6" width="600" height="900" filter="url(#cut)"/></g>
+    <path d="M10 ${foot}H1590" ${line}/>
+    <g transform="translate(64 138) scale(2)">
+      <rect x="2" y="2" width="32" height="32" rx="10" fill="var(--ink)"/>
+      <rect width="32" height="32" rx="10" fill="var(--ink)"/>
+      <image href="../../ui/mark.png" x="2" y="2" width="28" height="28" clip-path="inset(0 round 8px)"/>
+      <text class="name shadow" x="44" y="23.5">ZeroWeight AI</text>
+      <text class="name" x="42" y="21.5">ZeroWeight AI</text>
+    </g>
+    ${letters("shadow", 7, 8)}${letters("", 0, 0)}
+    <text class="line" x="70" y="492">Anime characters who live on your desktop,</text>
+    <text class="line" x="70" y="530">talk with you and remember you.</text>`;
+
+  document.getElementById("portraits").innerHTML = cast
+    .map(
+      (id) =>
+        `<div class="portrait" data-file="${id}" style="--tint: var(--${id})"><div><img src="${cover(id)}" alt="" /></div></div>`,
+    )
+    .join("");
+
+  const stickers = [
+    ["mac", "Mac, Apple Silicon", "yumi", "M3 4h18v12H3zM8 20h8M12 16v4"],
+    [
+      "windows",
+      "Windows, 64-bit",
+      "mizune",
+      "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    ],
+    ["node", "Node 22.12+", "yukina", "M8 6l-6 6 6 6M16 6l6 6-6 6"],
+    ["license", "MIT license", "cream", "M12 20C-4 10 6 0 12 7c6-7 16 3 0 13z"],
+  ];
+  document.getElementById("stickers").innerHTML = stickers
+    .map(
+      ([file, text, tint, path]) =>
+        `<div class="sticker" data-file="${file}" style="--tint: var(--${tint})"><span><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${text}</span></div>`,
+    )
+    .join("");
+</script>

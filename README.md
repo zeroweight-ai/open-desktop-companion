@@ -1,22 +1,38 @@
-<h1><img src="docs/images/banner.png" width="100%" alt="ZeroWeight — Open Desktop Companion"></h1>
+<h1><img src="docs/images/banner.webp" width="100%" alt="Open Desktop Companion by ZeroWeight AI, with Mizune, a catgirl with long pastel blue hair"></h1>
 
 <p align="center">
-  <a href="docs/VERIFICATION.md"><img src="docs/images/preview.svg" alt="Developer preview" height="28"></a>
-  <a href="package.json"><img src="docs/images/node.svg" alt="Node 22.12+" height="28"></a>
-  <a href="https://github.com/zeroweight-ai/open-desktop-companion/actions/workflows/ci.yml"><img src="docs/images/tests.svg" alt="CI tests" height="28"></a>
-  <a href="LICENSE"><img src="docs/images/license.svg" alt="MIT license" height="28"></a>
+  <a href="#download"><img src="docs/images/mac.webp" alt="Mac, Apple Silicon" height="30"></a>
+  <a href="#download"><img src="docs/images/windows.webp" alt="Windows, 64-bit" height="30"></a>
+  <a href="#start-contributing"><img src="docs/images/node.webp" alt="Node 22.12 or newer" height="30"></a>
+  <a href="LICENSE"><img src="docs/images/license.webp" alt="MIT license" height="30"></a>
 </p>
 
-<p align="center">
-  <a href="docs/guide.md">User guide</a> ·
-  <a href="#start-contributing">Quick start</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="https://github.com/zeroweight-ai/open-desktop-companion/issues/new/choose">Open an issue</a>
-</p>
+ZeroWeight AI puts an animated anime character on your desktop. Type to her or talk out loud. She answers with her own voice, moves her lips and body as she speaks, and gets to know you over time.
 
-ZeroWeight AI is a desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, tap the microphone to talk, or hide the chat window and continue hands-free. Use the sidebar to find or start chats and choose a character for each conversation.
+- **Talk hands-free.** Tap the microphone once and have a conversation. You can interrupt her.
+- **Keep her beside your work.** Hide the chat and she stays on screen, with or without a small message bar.
+- **Build a relationship.** Each character has her own memories of you and her own hearts to earn.
+- **Get things done.** If you allow it, Hermes Agent can work with files and run commands on your computer.
+- **Bring your own.** Add an `.oac` avatar, write a personality and choose a voice.
 
-**Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The characters, VTubify engine and motion models are included. Packaged builds are on the [releases page](https://github.com/zeroweight-ai/open-desktop-companion/releases).
+## Meet the characters
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="docs/images/mizune.webp" width="180" alt="Mizune"><br><b>Mizune</b><br>A sleepy, soft-spoken catgirl who loves rain</td>
+    <td align="center" width="25%"><img src="docs/images/kinako.webp" width="180" alt="Kinako"><br><b>Kinako</b><br>A bright, chatty music nerd with a radio host’s energy</td>
+    <td align="center" width="25%"><img src="docs/images/yumi.webp" width="180" alt="Yumi"><br><b>Yumi</b><br>Sweet, playful and a little cheeky</td>
+    <td align="center" width="25%"><img src="docs/images/yukina.webp" width="180" alt="Yukina"><br><b>Yukina</b><br>Cool and dry-humoured, with a hidden soft heart</td>
+  </tr>
+</table>
+
+All four come with the app. They are made by VTubify, a ZeroWeight AI product.
+
+## Download
+
+The first release is on its way. Installers for Mac (Apple Silicon) and Windows (64-bit) will appear on the [releases page](https://github.com/zeroweight-ai/open-desktop-companion/releases), and the app will then keep itself up to date. Windows is still being tested.
+
+You connect your own AI service, such as a ChatGPT plan or an API key from OpenAI, Claude or DeepSeek. Voice is optional and uses a separate key. The [user guide](docs/guide.md) covers setup, and [data sharing and costs](docs/guide.md#data-credentials-and-costs) explains what is sent where.
 
 ## Start contributing
 
@@ -31,7 +47,7 @@ npm test
 
 Try changing a conversation rule in [ui/core.mjs](ui/core.mjs) and running `node --test tests/turns.test.mjs`. See [Contributing](CONTRIBUTING.md) for the fork and pull request workflow.
 
-## Run the app
+## Run from source
 
 Check the [full build prerequisites](docs/guide.md#build-and-verify) before running setup. The [user guide](docs/guide.md#run-the-companion) covers connecting an AI service, hands-free voice chat, image attachments and privacy controls.
 
@@ -53,13 +69,13 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 
 ## Community
 
-Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md).
+[Open an issue](https://github.com/zeroweight-ai/open-desktop-companion/issues/new/choose) to report a problem or suggest an idea. Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructions](SECURITY.md).
 
 ### Star history
 
 [![GitHub stars by date, based on current stargazers](docs/images/stars.svg)](https://github.com/zeroweight-ai/open-desktop-companion/stargazers)
 
-<!-- Refresh with an authenticated GitHub CLI from the repository root using node scripts/stars.mjs. -->
+<!-- Refresh with an authenticated GitHub CLI from the repository root using node scripts/stars.mjs. Render the other artwork with npm run art. -->
 
 ## License
 

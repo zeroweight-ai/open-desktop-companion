@@ -8,6 +8,7 @@
     "engine/packages/*"
   ],
   "scripts": {
+    "art": "electron scripts/art.cjs",
     "build": "node scripts/build.mjs",
     "start": "npm run build && node scripts/run.mjs",
     "test": "node --test tests/*.test.mjs",

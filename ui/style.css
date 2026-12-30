@@ -76,6 +76,11 @@
     color-mix(in oklab, var(--tint) 20%, #181514)
   );
 }
+/* Behind portraits. Pale in both themes, so hair in the same color stands out. */
+img,
+#bondBanner {
+  --backdrop: color-mix(in oklab, var(--tint) 30%, #ffffff);
+}
 * {
   box-sizing: border-box;
 }
@@ -486,8 +491,8 @@ header {
 .welcome h2 {
   text-wrap: balance;
 }
-/* Hearts and the relationship card. Inked outlines, a hard shadow and halftone
-   dots, like the ZeroWeight banner. --tint is the character's own color. */
+/* Hearts and the relationship card. Inked outlines and a hard
+   shadow, like the ZeroWeight banner. --tint is the character's own color. */
 #bond,
 #bondCard {
   --outline: #1b1715;
@@ -563,16 +568,8 @@ header {
   padding: 20px 136px 18px 20px;
   overflow: hidden;
   color: var(--outline);
-  background: var(--tint);
+  background: var(--backdrop);
   border-bottom: 2px solid var(--outline);
-}
-/* Dots gather behind the character and clear out behind the words. */
-#bondBanner::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(#ffffffb3 2px, transparent 2.5px) 0 0 / 11px 11px;
-  mask-image: linear-gradient(to right, transparent 45%, #000 80%);
 }
 #bondPortrait {
   position: absolute;
@@ -722,7 +719,7 @@ header {
   object-fit: cover;
   object-position: 50% 12%;
   border-radius: 50%;
-  background: var(--tint);
+  background: var(--backdrop);
   border: 2px solid var(--edge);
   width: 32px;
   height: 32px;
@@ -783,13 +780,7 @@ main:has(.welcome) {
   border: 2px solid var(--edge);
   box-shadow: 6px 6px 0 var(--edge);
   object-position: 50% 0;
-  background:
-    radial-gradient(circle at 50% 45%, var(--tint) 30%, transparent 72%),
-    repeating-conic-gradient(
-      from 0deg at 50% 45%,
-      #ffffff 0 2.5deg,
-      var(--tint) 2.5deg 8deg
-    );
+  background: var(--backdrop);
 }
 .welcome h2 {
   margin: 24px auto 12px;
@@ -842,7 +833,7 @@ article > small:empty {
   margin: 0;
   width: 36px;
   height: 36px;
-  background: var(--tint);
+  background: var(--backdrop);
   border: 2px solid var(--edge);
 }
 .assistant > :not(small) {
@@ -1544,7 +1535,7 @@ dialog p {
   object-position: 50% 12%;
   width: 44px;
   height: 44px;
-  background: var(--tint);
+  background: var(--backdrop);
   border: 2px solid var(--edge);
 }
 .choices,
@@ -1673,8 +1664,7 @@ dialog p {
   object-position: 50% 0;
   border-radius: 0;
   border-bottom: 2px solid var(--edge);
-  background: radial-gradient(#ffffff8c 2px, transparent 2.5px) 0 0 / 11px 11px
-    var(--tint);
+  background: var(--backdrop);
 }
 .portraits [aria-pressed="true"] {
   color: var(--on-action);
@@ -1954,7 +1944,7 @@ dialog p {
   height: 48px;
   object-fit: cover;
   object-position: 50% 12%;
-  background: var(--tint);
+  background: var(--backdrop);
   border: 2px solid var(--edge);
   border-radius: 20px;
 }
