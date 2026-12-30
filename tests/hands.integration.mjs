@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Transcript } from "../ui/core.mjs";
+import { speech as voice } from "./speech.mjs";
 globalThis.window = { zw: {} };
 const { AudioSession } = await import("../ui/audio.mjs");
 
@@ -19,16 +20,8 @@ test("worklet suppresses delayed avatar speech while detecting simultaneous near
     ),
   );
   const node = new Mic({ processorOptions: { module } });
-  const wav = fs.readFileSync(
-    (process.env.ZW_ANIMATION_DIR || "animation") + "/assets/audio/tts2.wav",
-  );
-  const header = wav.indexOf("data") + 8;
-  const speech = (i) =>
-    i < 0
-      ? 0
-      : wav.readFloatLE(
-          header + 4 * Math.floor(((i % 144000) * 44100) / 48000),
-        );
+  const clip = voice(48000, 3);
+  const speech = (i) => (i < 0 ? 0 : clip[i % clip.length]);
   let inputPower = 0;
   for (let i = 0; i < 48000 * 9; i += 128) {
     const ref = Float32Array.from({ length: 128 }, (_, j) =>

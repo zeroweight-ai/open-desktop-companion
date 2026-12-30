@@ -30,6 +30,5 @@ connections.bin
 *.wav
 # The built-in characters and motion models are part of the project.
 !models/*/*.oac
-!animation/checkpoints/motion_generator/*
-!animation/assets/audio/*.wav
+!animation/checkpoints/*
 CLAUDE.md

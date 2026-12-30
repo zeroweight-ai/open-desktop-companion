@@ -107,7 +107,12 @@ if (
 cp("workers/motion_worker.py", "dist/motion_worker.py");
 for (const file of ["__init__.py", "runtime.py", "frames.py", "face_motion.py"])
   cp(path.join(animation, "motion", file), "dist/motion/" + file);
-const bundle = "checkpoints/motion_generator/";
+const bundle = "checkpoints/";
+// Left by builds that kept the models one folder deeper.
+fs.rmSync("dist/checkpoints/motion_generator", {
+  recursive: true,
+  force: true,
+});
 for (const file of [
   "audio_encoder.onnx",
   "motion_generator.onnx",

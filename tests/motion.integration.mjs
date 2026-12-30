@@ -1,21 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { MotionWorker } from "../desktop/motion.cjs";
+import { speech } from "./speech.mjs";
 
 test(
-  "VTubify test speech drives both CPU models and emits live OAC parameters",
+  "speech drives both CPU models and emits live OAC parameters",
   { timeout: 45000 },
   async (t) => {
-    const wav = fs.readFileSync(
-      (process.env.ZW_ANIMATION_DIR || "animation") + "/assets/audio/tts2.wav",
-    );
-    const header = wav.indexOf("data") + 8;
-    const rate = wav.readUInt32LE(24);
-    assert.equal(rate, 44100);
-    const data = Float32Array.from({ length: rate * 3 }, (_, i) =>
-      wav.readFloatLE(header + i * 4),
-    );
+    const rate = 44100;
+    const data = speech(rate, 3);
     const packets = [];
     await new Promise((resolve, reject) => {
       const w = new MotionWorker((msg) => {

@@ -166,3 +166,34 @@ test("a storage failure stops only the affected stream and closes the transport"
   assert.match(messages.at(-1).data, /disk/);
   assert.equal(commands.at(-1).kind, "close");
 });
+
+test("the avatar keeps moving when Windows stops frames in the hidden chat", async (t) => {
+  globalThis.window = { zw: { send() {} } };
+  const { AudioSession } = await import("../ui/audio.mjs");
+  globalThis.requestAnimationFrame = () => 1; // never runs
+  globalThis.cancelAnimationFrame = () => {};
+  let looks = 0;
+  globalThis.AudioContext = class {
+    currentTime = 0;
+    createGain = () => ({ connect: (d) => d });
+    createAnalyser = () => ({ connect() {}, getFloatTimeDomainData() {} });
+    getOutputTimestamp() {
+      looks++;
+      return { contextTime: 0 };
+    }
+    close() {}
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const session = new AudioSession({
+    settings: () => ({ tts: "Gemini" }),
+    pose() {},
+    caption() {},
+  });
+  session.begin();
+  for (let i = 0; i < 50; i++) t.mock.timers.tick(20);
+  assert.ok(looks >= 50, "at least 50 updates a second");
+  session.stopOutput();
+  const stopped = looks;
+  t.mock.timers.tick(100);
+  assert.equal(looks, stopped);
+});

@@ -28,7 +28,7 @@ Settings → AI service. Choose one:
 - One Gemini or ElevenLabs key covers both. Deepgram only listens, and Cartesia only speaks.
 - If ElevenLabs voices don't load, the key needs the Voices (read) and Text to Speech permissions in the ElevenLabs account.
 - To change one character's voice: Settings → Characters → pick the character → Voice → Change. Some services can clone a voice you have permission to use.
-- Tap the microphone in the message field to talk hands-free, and tap again to stop. Under it, choose the spoken language. Auto-detect is the default and goes by the language of the chat. Picking one overrides it and is remembered for that chat.
+- Tap the microphone in the message field to talk hands-free, and tap again to stop and go back to typing. Under it, choose the spoken language. Auto-detect is the default and goes by the language of the chat. Picking one overrides it and is remembered for that chat.
 - Companions speak only while visible. Headphones prevent echo.
 
 ## Characters

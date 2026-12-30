@@ -1,7 +1,7 @@
 """Torch-free inference: an ONNX bundle (:mod:`vtuberai.onnx_bundle`) run with onnxruntime + numpy.
 
     from motion.runtime import OnnxModels
-    models = OnnxModels(threads=4)           # checkpoints/motion_generator
+    models = OnnxModels(threads=4)           # checkpoints
     segment = models.segment(models.presets['happy'].style)
     for pcm in chunks_16k:                     # any chunk size, float32 mono 16 kHz
         frames = segment.push(pcm)             # (k, 59) newly final render frames
@@ -32,7 +32,7 @@ import numpy as np
 from .face_motion import LAYOUTS
 from .frames import FRAME_DIM, latent_to_frames
 
-DEFAULT_BUNDLE = Path(__file__).resolve().parents[1] / 'checkpoints' / 'motion_generator'
+DEFAULT_BUNDLE = Path(__file__).resolve().parents[1] / 'checkpoints'
 STYLE_RAMP_BLOCKS = 2
 ROPE_MAX_PERIOD = 10_000.0
 F32 = np.float32

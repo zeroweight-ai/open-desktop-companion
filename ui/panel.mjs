@@ -129,12 +129,9 @@ function button(label, fn) {
 }
 function status() {
   markSpeaking();
-  $("hands").disabled = !!audio.mic?.released;
-  $("micLabel").textContent = audio.mic?.released
-    ? "Finishing…"
-    : listening
-      ? "Listening. Tap to stop"
-      : "Tap to talk";
+  $("micLabel").textContent = listening
+    ? "Listening. Tap to stop"
+    : "Tap to stop";
   const text = listening
     ? micStatus || "Listening…"
     : audio.speaking
@@ -218,7 +215,9 @@ const audio = new AudioSession({
     micStatus = on ? "Starting microphone…" : "";
     listening = on;
     pressed("hands", on);
-    label("hands", on ? "Stop listening" : "Start listening");
+    label("hands", "Stop and type");
+    // Talk needs a microphone, so go back to typing whenever it closes.
+    if (!on && mode === "talk") switchMode("text");
     status();
   },
   draft: (text) => {
@@ -803,27 +802,21 @@ function updateSpeaker() {
   $("speaker").setAttribute("aria-pressed", avatarVisible);
   document.body.classList.toggle("with-avatar", avatarVisible);
 }
-$("text").onclick = () => {
-  switchMode("text");
-  input.focus();
-};
-$("talk").onclick = () => {
-  switchMode("talk");
-  $("hands").focus();
-  startTalking();
-};
+$("talk").onclick = startTalking;
 function startTalking() {
-  if (mode !== "talk" || audio.mic) return;
+  if (audio.mic) return;
   notice("");
   if (!prefs.ready("llm")) return need("llm", { then: startTalking });
   if (!prefs.ready("asr")) return need("asr", { then: startTalking });
+  switchMode("talk");
+  $("hands").focus();
   audio.listen();
   learnLanguage();
 }
 $("speaker").onclick = () => bridge.send("avatarVisible", !avatarVisible);
 $("hands").onclick = () => {
-  if (audio.mic) return audio.finishListening();
-  startTalking();
+  switchMode("text");
+  input.focus();
 };
 const language = languagePicker({
   settings: () => s,
@@ -1766,7 +1759,7 @@ if (state.smoke) {
   await bridge.ask("preview", "talk-auto");
   delete current.heard;
   language.draw();
-  $("text").click();
+  $("hands").click();
   await checkLayout("input");
   await checkLayout("full");
   if (input.value !== "Floating draft") throw Error("Lost floating draft");
@@ -2036,8 +2029,8 @@ if (state.smoke) {
   input.value = "Keep my draft";
   switchMode("talk");
   if (!$("composer").hidden || $("voice").hidden) throw Error("Talk controls");
-  $("text").click();
-  if (audio.mic || input.value !== "Keep my draft")
+  $("hands").click();
+  if (audio.mic || mode !== "text" || input.value !== "Keep my draft")
     throw Error("Mode change broke text-only session");
   input.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Enter", isComposing: true }),
@@ -2155,7 +2148,8 @@ if (state.smoke) {
     await shows("Connect Yumi");
     if (!$("setupProgress").hidden) throw Error("Repair showed all steps");
     $("setupLater").click();
-    $("text").click();
+    if (mode !== "text" || $("composer").hidden)
+      throw Error("Stuck in Talk without a microphone");
     showUpdate({ status: "ready", version: "9.9.9", current: "0.0.0" });
     await bridge.ask("preview", "update");
     $("laterUpdate").click();

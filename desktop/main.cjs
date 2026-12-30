@@ -136,7 +136,7 @@ function smokeAudio(emit) {
 let question;
 function promptAgent(kind, value, signal) {
   if (signal.aborted || question) return false;
-  if (!panel.isVisible() || layout === "input") open();
+  if (!chatShown() || layout === "input") open();
   return new Promise((resolve) => {
     const token = crypto.randomUUID();
     const finish = (reply) => {
@@ -250,7 +250,7 @@ function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
     layout === "input"
       ? inputHeight
       : // The chat keeps a clear column for the character, except when narrow.
-        layout === "full" && panel.isVisible() && d.width < 890
+        layout === "full" && chatShown() && d.width < 890
         ? 136
         : 0;
   const available = Math.max(1, d.height - reserve);
@@ -366,6 +366,29 @@ function followAvatar() {
 }
 let layout = "full",
   settingsLayout;
+// On Windows the hidden chat stays on the taskbar as a minimized window, which
+// Windows still reports as visible. Elsewhere it leaves the screen entirely.
+const minimizes = process.platform === "win32";
+let tucked = false,
+  waitingBounds;
+function chatShown() {
+  return panel.isVisible() && !(minimizes && panel.isMinimized());
+}
+function tuck() {
+  if (!minimizes) return panel.hide();
+  tucked = true;
+  panel.minimize();
+}
+function reveal() {
+  if (minimizes && panel.isMinimized()) panel.restore();
+  panel.show();
+}
+// Moving a minimized window confuses Windows, so wait until it is back.
+function resize(bounds) {
+  waitingBounds = null;
+  if (minimizes && panel.isMinimized()) waitingBounds = bounds;
+  else panel.setBounds(bounds);
+}
 function arrange(next = layout) {
   if (panel.isFullScreen()) {
     panel.once("leave-full-screen", () => arrange(next));
@@ -383,7 +406,7 @@ function arrange(next = layout) {
   if (panel.isMaximized()) panel.unmaximize();
   if (compact) {
     if (!avatar.isVisible()) avatar.showInactive();
-    panel.hide();
+    tuck();
     quick.show();
     send("layout", layout);
     return;
@@ -404,15 +427,15 @@ function arrange(next = layout) {
       height,
     };
   }
-  panel.setBounds(bounds);
-  if (wasQuick) panel.show();
+  resize(bounds);
+  if (wasQuick) reveal();
   send("layout", layout);
 }
 function open(settings = false) {
   prepareAgent();
   if (layout === "input") arrange("small");
-  else if (!panel.isVisible()) arrange();
-  panel.show();
+  else if (!chatShown()) arrange();
+  reveal();
   panel.focus();
   send(settings ? "settings" : "focus");
 }
@@ -432,7 +455,7 @@ function deliver(id, text) {
   if (!profile) return false;
   const chat = state.chats.find((chat) => chat.character === id);
   const seen =
-    panel.isVisible() && panel.isFocused() && chat?.id === state.activeChat;
+    chatShown() && panel.isFocused() && chat?.id === state.activeChat;
   send("reach", { character: id, chat: chat?.id, text, at: Date.now(), seen });
   if (!seen && avatar.isVisible())
     showBubble({
@@ -463,7 +486,7 @@ const outreach = reach.manager({
     !drag &&
     !settingsLayout &&
     !agent.busy() &&
-    (avatar.isVisible() || panel.isVisible()) &&
+    (avatar.isVisible() || chatShown()) &&
     powerMonitor.getSystemIdleState(120) === "active",
   ask: async (messages) =>
     (await agent.quietly(service(), messages, key)) || "",
@@ -521,7 +544,7 @@ function hideChat() {
     place();
     avatar.showInactive();
   }
-  panel.hide();
+  tuck();
 }
 function sleep() {
   setHandsFree(false);
@@ -634,7 +657,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       (v === "full" && Object.keys(d).some((k) => Math.abs(b[k] - d[k]) > 2)) ||
       (v === "small" && b.width > 444) ||
       (v === "input" &&
-        (panel.isVisible() ||
+        (chatShown() ||
           !quick.isVisible() ||
           b.y !== a.y + a.height ||
           b.y + b.height > d.y + d.height ||
@@ -735,14 +758,14 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
   }
   if (
     !smoke &&
-    panel.isVisible() &&
+    chatShown() &&
     kind === "permission" &&
     ["camera", "microphone"].includes(v)
   ) {
     const ok =
       process.platform !== "darwin" ||
       (await systemPreferences.askForMediaAccess(v));
-    if (ok && panel.isVisible())
+    if (ok && chatShown())
       media = {
         kind: v === "camera" ? "video" : "audio",
         until: Date.now() + 5000,
@@ -896,8 +919,8 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       applyTheme();
       const previous = settingsLayout;
       if (layout !== previous.layout) arrange(previous.layout);
-      if (previous.maximized) panel.maximize();
-      else if (!panel.isFullScreen()) panel.setBounds(previous.bounds);
+      if (previous.maximized && chatShown()) panel.maximize();
+      else if (!panel.isFullScreen()) resize(previous.bounds);
       if (previous.restoreAvatar && !avatar.isVisible()) avatar.showInactive();
       settingsLayout = null;
       send("avatarVisible", avatar.isVisible());
@@ -920,8 +943,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
   }
   if (kind === "answer" && question && v.token === question.token)
     question.finish(v.reply);
-  if (kind === "handsFree" && (!v || panel.isVisible()))
-    setHandsFree(v === true);
+  if (kind === "handsFree" && (!v || chatShown())) setHandsFree(v === true);
   if (kind === "micState" && handsFree && Object.hasOwn(micLabels, v))
     showMic(v);
   if (kind === "draft" && quick.isVisible())
@@ -940,10 +962,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     showCharacter(chats.activeChat(state).character);
     persist();
   }
-  if (
-    kind === "agent" &&
-    (panel.isVisible() || quick.isVisible() || handsFree)
-  ) {
+  if (kind === "agent" && (chatShown() || quick.isVisible() || handsFree)) {
     closeBubble();
     reach.heard(state);
     agent.run(
@@ -999,7 +1018,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
   if (
     kind === "radio" &&
     !smoke &&
-    (panel.isVisible() ||
+    (chatShown() ||
       quick.isVisible() ||
       handsFree ||
       v.kind === "close" ||
@@ -1074,8 +1093,7 @@ async function finish() {
     if (chatOK === "voice") {
       if (!motion.meta) return;
       chatOK = "animating";
-      if (!handsFree || panel.isVisible() || !avatar.isVisible())
-        return app.exit(1);
+      if (!handsFree || chatShown() || !avatar.isVisible()) return app.exit(1);
       const colors = new Set();
       for (const state of [
         "connecting",
@@ -1146,7 +1164,11 @@ async function finish() {
     if ((await plateText()) !== state.settings.characters[character].name)
       throw Error("Missing name plate");
     quick.showInactive();
-    await new Promise((r) => setTimeout(r, 100));
+    // A window that is still minimizing can hold this up for a moment.
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (!(await plateText())) break;
+    }
     if (await plateText()) throw Error("Name plate beside the floating input");
     quick.hide();
     moveArt(seat);
@@ -1253,7 +1275,7 @@ else
         if (
           smoke ||
           request.frame !== panel.webContents.mainFrame ||
-          !panel.isVisible() ||
+          !chatShown() ||
           !request.userGesture ||
           !request.videoRequested ||
           request.audioRequested
@@ -1264,7 +1286,7 @@ else
             types: ["screen", "window"],
             thumbnailSize: { width: 0, height: 0 },
           });
-          if (!panel.isVisible() || !sources.length) return respond({});
+          if (!chatShown() || !sources.length) return respond({});
           let chosen;
           const picker = Menu.buildFromTemplate([
             ...sources.map((source) => ({
@@ -1279,7 +1301,7 @@ else
           picker.popup({
             window: panel,
             callback: () =>
-              respond(chosen && panel.isVisible() ? { video: chosen } : {}),
+              respond(chosen && chatShown() ? { video: chosen } : {}),
           });
         } catch {
           respond({});
@@ -1289,10 +1311,10 @@ else
     );
     session.defaultSession.setPermissionRequestHandler((web, p, cb, d) => {
       if (p === "display-capture")
-        return cb(!smoke && web === panel.webContents && panel.isVisible());
+        return cb(!smoke && web === panel.webContents && chatShown());
       const ok =
         web === panel.webContents &&
-        panel.isVisible() &&
+        chatShown() &&
         p === "media" &&
         media?.until > Date.now() &&
         d.mediaTypes?.length === 1 &&
@@ -1396,6 +1418,18 @@ else
       panel.on(event, () => {
         if (!quitting && layout === "full") place();
       });
+    if (minimizes) {
+      // The minimize button does the same as Hide chat.
+      panel.on("minimize", () => {
+        if (!tucked && !quitting) hideChat();
+      });
+      // A click on the taskbar brings the chat back, also from the message bar.
+      panel.on("restore", () => {
+        tucked = false;
+        if (waitingBounds) resize(waitingBounds);
+        if (!quitting) open();
+      });
+    }
     panel.on("close", (e) => {
       if (!quitting) {
         e.preventDefault();
@@ -1443,7 +1477,7 @@ else
     for (const ev of ["display-removed", "display-metrics-changed"])
       screen.on(ev, () => {
         place();
-        if (panel.isVisible() || quick.isVisible()) {
+        if (chatShown() || quick.isVisible()) {
           arrange();
         }
       });

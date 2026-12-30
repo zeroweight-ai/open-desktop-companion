@@ -1,4 +1,5 @@
 import { packager } from "@electron/packager";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const pkg = JSON.parse(fs.readFileSync("package.json"));
@@ -45,6 +46,46 @@ if (cross) {
     { recursive: true },
   );
 }
+// Python never saves compiled code in the app, so without this it compiles
+// thousands of files at every launch. The compiled form is the same on every
+// system. It is not checked against file dates, which installers change.
+function precompile(root) {
+  const python = fs
+    .readdirSync(".build/python")
+    .find((name) => name.startsWith("cpython-3.14.0-"));
+  execFileSync(
+    path.join(
+      ".build/python",
+      python,
+      process.platform === "win32" ? "python.exe" : "bin/python3",
+    ),
+    [
+      "-I",
+      "-m",
+      "compileall",
+      "-q",
+      "-j",
+      "0",
+      "--invalidation-mode",
+      "unchecked-hash",
+      "-x",
+      "[/\\\\](tests?|testing|idlelib|lib2to3)[/\\\\]",
+      // Keep this computer's folders out of the compiled files.
+      "-s",
+      root,
+      ...[
+        "python",
+        "hermes",
+        "agent-deps",
+        "deps",
+        "motion-deps",
+        "motion",
+      ].map((name) => path.join(root, name)),
+    ],
+    { stdio: "inherit" },
+  );
+}
+precompile(path.join(stage, "dist"));
 const feed = process.env.ZW_UPDATE_FEED || pkg.updates.feed;
 fs.writeFileSync(
   path.join(stage, "package.json"),

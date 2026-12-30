@@ -37,6 +37,22 @@ export async function captureNode(ctx) {
     processorOptions: { module },
   });
 }
+// Runs on the next screen frame. Windows slows those down while the chat window
+// is hidden or covered, and this window moves the avatar's lips, so a timer steps
+// in when a frame is late. Returns a function that cancels both.
+function everyFrame(run) {
+  const cancel = () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+  const go = () => {
+    cancel();
+    run();
+  };
+  const frame = requestAnimationFrame(go),
+    timer = setTimeout(go, 20);
+  return cancel;
+}
 export class AudioSession {
   constructor(ui) {
     this.ui = ui;
@@ -127,7 +143,7 @@ export class AudioSession {
       a.motion?.close();
       clearTimeout(a.timer);
       clearTimeout(a.deadline);
-      cancelAnimationFrame(a.raf);
+      a.nextFrame?.();
       for (const n of a.nodes) n.stop();
       a.gain.disconnect?.();
       a.analyser.disconnect?.();
@@ -239,7 +255,7 @@ export class AudioSession {
       a.speaking = speaking;
       a.lastFrame = frame;
       a.value = value;
-      a.raf = requestAnimationFrame(update);
+      a.nextFrame = everyFrame(update);
     };
     update();
     if (report) {

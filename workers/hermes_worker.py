@@ -1,4 +1,5 @@
 """ZeroWeight's desktop host for the pinned Hermes agent loop."""
+import importlib
 import json
 import os
 from pathlib import Path
@@ -159,7 +160,32 @@ def turn(data):
         agent.close()
 
 
+# Hermes loads most of its code on the first message. Load it while the app starts
+# instead. This makes no requests, and anything missing still loads when needed.
+PRELOAD = (
+    "openai", "openai.resources.chat.completions", "openai.resources.responses",
+    "agent.agent_init", "agent.agent_runtime_helpers", "agent.anthropic_adapter",
+    "agent.conversation_loop", "agent.chat_completion_helpers", "agent.system_prompt",
+    "agent.models_dev", "agent.relay_llm", "agent.environment_probe", "agent.memory_manager_tools",
+    "agent.primary_auth_fallback", "agent.plugin_stream_hooks", "agent.replay_cleanup",
+)
+
+
+def preload():
+    for name in PRELOAD:
+        try:
+            importlib.import_module(name)
+        except Exception:
+            pass
+    try:
+        from tools.schemas import get_tool_definitions
+        get_tool_definitions(disabled_toolsets=["memory", "session_search"], quiet_mode=True)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    preload()
     for line in reader:
         payload = json.loads(line)
         del line
