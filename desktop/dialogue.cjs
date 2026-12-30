@@ -92,10 +92,10 @@ function requestedGesture(text = "") {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const vn = t.match(
-    /^(?:dau |nao |thu |ok |yumi |mizune |kinako |yukina |ryo |zyrelle |miyura |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
+    /^(?:dau |nao |thu |ok |yumi |mizune |kinako |yukina |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
   );
   const en = t.match(
-    /^(?:please |can you |could you |would you |yumi |mizune |kinako |yukina |ryo |zyrelle |miyura )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
+    /^(?:please |can you |could you |would you |yumi |mizune |kinako |yukina )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
   );
   const match = vn || en;
   if (!match) return;

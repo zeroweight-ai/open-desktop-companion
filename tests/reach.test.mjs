@@ -128,7 +128,7 @@ test("personality and closeness decide who tends to write", () => {
     count[first.id] = (count[first.id] || 0) + 1;
   }
   assert.ok(count.kinako > count.mizune, "eager over moderate");
-  assert.ok(count.mizune > 1.5 * count.ryo, "moderate over reserved");
+  assert.ok(count.mizune > 1.5 * count.yukina, "moderate over reserved");
   assert.ok(count.kinako > 2 * count.yumi, "a friend over someone just met");
 });
 

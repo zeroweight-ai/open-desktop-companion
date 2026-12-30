@@ -8,9 +8,7 @@ test(
   { timeout: 45000 },
   async (t) => {
     const wav = fs.readFileSync(
-      (process.env.ZW_ANIMATION_DIR ||
-        "../Marketing/Youtube/VTubify/tools/vtube_animation") +
-        "/assets/audio/tts2.wav",
+      (process.env.ZW_ANIMATION_DIR || "animation") + "/assets/audio/tts2.wav",
     );
     const header = wav.indexOf("data") + 8;
     const rate = wav.readUInt32LE(24);

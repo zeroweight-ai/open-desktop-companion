@@ -4,6 +4,9 @@
   "license": "MIT",
   "private": true,
   "main": "desktop/main.cjs",
+  "workspaces": [
+    "engine/packages/*"
+  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "npm run build && node scripts/run.mjs",

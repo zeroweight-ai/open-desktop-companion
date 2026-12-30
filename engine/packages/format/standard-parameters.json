@@ -1,0 +1,467 @@
+{
+ "version": "0.1.0",
+ "parameters": [
+  {
+   "id": "HeadYaw",
+   "min": -30,
+   "max": 30,
+   "default": 0,
+   "group": "head"
+  },
+  {
+   "id": "HeadPitch",
+   "min": -30,
+   "max": 30,
+   "default": 0,
+   "group": "head"
+  },
+  {
+   "id": "HeadRoll",
+   "min": -30,
+   "max": 30,
+   "default": 0,
+   "group": "head"
+  },
+  {
+   "id": "BodyYaw",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "BodyPitch",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "BodyRoll",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "Breath",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "BodyY",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "EyeOpenL",
+   "min": 0,
+   "max": 1.2,
+   "default": 1,
+   "group": "eyes"
+  },
+  {
+   "id": "EyeOpenR",
+   "min": 0,
+   "max": 1.2,
+   "default": 1,
+   "group": "eyes"
+  },
+  {
+   "id": "EyeSmileL",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "eyes"
+  },
+  {
+   "id": "EyeSmileR",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "eyes"
+  },
+  {
+   "id": "GazeX",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "eyes"
+  },
+  {
+   "id": "GazeY",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "eyes"
+  },
+  {
+   "id": "BrowYL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowYR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowAngleL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowAngleR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "MouthOpen",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "mouth"
+  },
+  {
+   "id": "MouthForm",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "mouth"
+  },
+  {
+   "id": "MouthFunnel",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "mouth"
+  },
+  {
+   "id": "MouthPucker",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "mouth"
+  },
+  {
+   "id": "Blush",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "cheeks"
+  },
+  {
+   "id": "CheekPuff",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "cheeks"
+  },
+  {
+   "id": "ArmUpperL",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "ArmUpperR",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "ArmLowerL",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "ArmLowerR",
+   "min": -10,
+   "max": 10,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "HandL",
+   "min": -90,
+   "max": 90,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "HandR",
+   "min": -90,
+   "max": 90,
+   "default": 0,
+   "group": "arms"
+  },
+  {
+   "id": "HandOpenL",
+   "min": 0,
+   "max": 1,
+   "default": 1,
+   "group": "hands"
+  },
+  {
+   "id": "HandOpenR",
+   "min": 0,
+   "max": 1,
+   "default": 1,
+   "group": "hands"
+  },
+  {
+   "id": "HandPose",
+   "min": 0,
+   "max": 4,
+   "default": 0,
+   "group": "hands"
+  },
+  {
+   "id": "HairFrontSway",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairFrontTip",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairSideSway",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairBackSway",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "AccessorySway",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairSideSwayL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairSideSwayR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairBackSwayL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairBackSwayR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairTipL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "HairTipR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "BustX",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "BustY",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "BrowXL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowXR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowFormL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "BrowFormR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "brows"
+  },
+  {
+   "id": "Shoulder",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "body"
+  },
+  {
+   "id": "EyeBallForm",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "eyes"
+  },
+  {
+   "id": "EarL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarTipL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarTipR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarFoldL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarFoldR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarFlickL",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarFlickR",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarMood",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "EarWiggle",
+   "min": 0,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "IrisJellyXL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "IrisJellyYL",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "IrisJellyXR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  },
+  {
+   "id": "IrisJellyYR",
+   "min": -1,
+   "max": 1,
+   "default": 0,
+   "group": "physics"
+  }
+ ]
+}

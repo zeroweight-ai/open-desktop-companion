@@ -209,6 +209,26 @@ test("Zera leaves with her chats set aside, unless she has her own avatar", () =
   legacy.retire({ settings: {} });
 });
 
+test("every retired character leaves together, and the rest stay", () => {
+  const ids = ["mizune", "ryo", "zyrelle", "miyura"];
+  const state = {
+    settings: {
+      character: "ryo",
+      characters: Object.fromEntries(ids.map((id) => [id, { name: id }])),
+    },
+    bonds: { miyura: { score: 5 }, mizune: { score: 2 } },
+    chats: ids.map((character) => ({ id: character, character, rows: [] })),
+  };
+  legacy.refresh(state.settings.characters);
+  legacy.retire(state);
+  assert.equal(state.settings.character, "mizune");
+  assert.deepEqual(Object.keys(state.settings.characters), ["mizune"]);
+  assert.deepEqual(state.bonds, { mizune: { score: 2 } });
+  assert.equal(state.chats.length, 1);
+  assert.deepEqual(Object.keys(state.retired), ["ryo", "zyrelle", "miyura"]);
+  assert.equal(state.retired.miyura.bond.score, 5);
+});
+
 test("characters stop speaking with Deepgram but keep listening with it", () => {
   const own = { provider: "Cartesia", id: "luna-voice" };
   const settings = {

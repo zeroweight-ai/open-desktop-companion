@@ -1459,12 +1459,12 @@ if (state.smoke) {
   state.bonds = records;
   showBond();
   receiveReach({
-    character: "ryo",
+    character: "yukina",
     text: "Made too much coffee again. How's your day?",
     at: Date.now(),
     seen: false,
   });
-  const visitor = book.chats.find((chat) => chat.character === "ryo");
+  const visitor = book.chats.find((chat) => chat.character === "yukina");
   if (
     current === visitor ||
     document.querySelectorAll(".chatRow.unread").length !== 1

@@ -46,14 +46,11 @@ test("built-in characters have fitting Gemini voices by default", () => {
     voices: { Gemini: "Kore" },
   };
   for (const id of Object.keys(profiles.defaults))
-    assert.equal(
-      profiles.speech(settings, id).voices.Gemini,
-      id === "ryo" ? "Puck" : "Zephyr",
-    );
+    assert.equal(profiles.speech(settings, id).voices.Gemini, "Zephyr");
   assert.equal(profiles.speech(settings, "custom").voices.Gemini, "Kore");
   // A chosen voice wins, and other services keep their own default.
-  settings.characters.ryo.voice = { provider: "Gemini", id: "voice_mine" };
-  assert.equal(profiles.speech(settings, "ryo").voices.Gemini, "voice_mine");
+  settings.characters.yukina.voice = { provider: "Gemini", id: "voice_mine" };
+  assert.equal(profiles.speech(settings, "yukina").voices.Gemini, "voice_mine");
   settings.tts = "ElevenLabs";
   assert.equal(profiles.speech(settings, "yumi"), settings);
 });

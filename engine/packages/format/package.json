@@ -1,0 +1,18 @@
+{
+  "name": "@vtubify/format",
+  "version": "0.2.5",
+  "description": ".oac types, JSON Schema, validator, zip read/write",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "schema",
+    "standard-parameters.json"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "fflate": "^0.8.2"
+  },
+  "private": true
+}

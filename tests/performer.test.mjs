@@ -229,7 +229,7 @@ test("every character has a known idle style, also in older profiles", () => {
     assert.ok(Object.hasOwn(idles, idle), id);
     assert.equal(profiles.idle(id, { name: id }), idle);
   }
-  assert.equal(profiles.idle("ryo", { idle: "playful" }), "playful");
+  assert.equal(profiles.idle("yukina", { idle: "playful" }), "playful");
   assert.equal(profiles.idle("custom", { name: "Nova" }), "balanced");
   for (const { fidget } of Object.values(idles))
     for (const [action] of fidget) assert.ok(durations[action], action);

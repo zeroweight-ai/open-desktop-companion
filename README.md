@@ -16,7 +16,7 @@
 
 ZeroWeight AI is a desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, tap the microphone to talk, or hide the chat window and continue hands-free. Use the sidebar to find or start chats and choose a character for each conversation.
 
-**Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The full app requires external avatar models, the VTubify engine and motion assets. These inputs and packaged builds are excluded from this repository.
+**Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The characters, VTubify engine and motion models are included. Packaged builds are on the [releases page](https://github.com/zeroweight-ai/open-desktop-companion/releases).
 
 ## Start contributing
 
@@ -39,14 +39,17 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 
 ## Find your way around
 
-| Directory           | Contents                                                                                                                                                    |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [desktop](desktop/) | Electron main process, preload bridge, credentials and provider connections                                                                                 |
-| [ui](ui/)           | Chat panel, avatar renderer, audio capture and playback timing                                                                                              |
-| [workers](workers/) | Python workers for Hermes and speech-driven motion                                                                                                          |
-| [scripts](scripts/) | Build, packaging, replay and opt-in provider checks                                                                                                         |
-| [tests](tests/)     | Standalone tests and full runtime integration tests                                                                                                         |
-| [docs](docs/)       | [Architecture](docs/guide.md#architecture-and-boundaries), [design goals](docs/ZeroWeight-Desktop-Spec.md) and [verification history](docs/VERIFICATION.md) |
+| Directory               | Contents                                                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [desktop](desktop/)     | Electron main process, preload bridge, credentials and provider connections                                                                                 |
+| [ui](ui/)               | Chat panel, avatar renderer, audio capture and playback timing                                                                                              |
+| [workers](workers/)     | Python workers for Hermes and speech-driven motion                                                                                                          |
+| [engine](engine/)       | VTubify avatar format, runtime and WebGL renderer                                                                                                           |
+| [animation](animation/) | Speech-driven motion runtime and models                                                                                                                     |
+| [models](models/)       | Built-in characters                                                                                                                                         |
+| [scripts](scripts/)     | Build, packaging, replay and opt-in provider checks                                                                                                         |
+| [tests](tests/)         | Standalone tests and full runtime integration tests                                                                                                         |
+| [docs](docs/)           | [Architecture](docs/guide.md#architecture-and-boundaries), [design goals](docs/ZeroWeight-Desktop-Spec.md) and [verification history](docs/VERIFICATION.md) |
 
 ## Community
 
@@ -60,4 +63,4 @@ Read the [code of conduct](CODE_OF_CONDUCT.md) and [security reporting instructi
 
 ## License
 
-The original source code is available under the [MIT License](LICENSE). Bundled fonts retain their [SIL Open Font License and credits](ui/fonts/OFL-LICENSE.txt). External models and third-party software have separate terms.
+The source code, built-in characters and motion models are available under the [MIT License](LICENSE). The VTubify engine in [engine](engine/) uses the [Apache License 2.0](engine/LICENSE). Bundled fonts retain their [SIL Open Font License and credits](ui/fonts/OFL-LICENSE.txt). Third-party software has separate terms.

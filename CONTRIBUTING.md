@@ -33,14 +33,14 @@ Small fixes, accessibility improvements, test cases and documentation are welcom
 
 ## Choose checks
 
-| Change | Check from the repository root |
-| --- | --- |
-| Any source change | `npm test` on Node 22.12+ with local loopback available |
-| Conversation timing | `npm run replay` and inspect changes to `docs/replay.csv` |
+| Change                                            | Check from the repository root                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Any source change                                 | `npm test` on Node 22.12+ with local loopback available                                                |
+| Conversation timing                               | `npm run replay` and inspect changes to `docs/replay.csv`                                              |
 | Python, motion, audio worklet or provider routing | After [full setup](docs/guide.md#build-and-verify), run `npm run build` and `npm run test:integration` |
-| Window, avatar or packaging | With full inputs, run `npm run smoke` and report your OS and architecture |
+| Window, avatar or packaging                       | With full inputs, run `npm run smoke` and report your OS and architecture                              |
 
-If external inputs are unavailable, list the untested paths in your PR. CI runs the standalone suite. Paid provider checks are optional. Keep credentials, personal transcripts, recordings, models and generated packages out of commits and issue attachments. Include attribution and redistribution terms for new third-party files.
+If you cannot run the full build, list the untested paths in your PR. CI runs the standalone suite. Paid provider checks are optional. Keep credentials, personal transcripts, recordings, personal avatars and generated packages out of commits and issue attachments. Include attribution and redistribution terms for new third-party files.
 
 ## Licensing
 

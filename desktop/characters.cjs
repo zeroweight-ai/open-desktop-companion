@@ -16,19 +16,6 @@ const defaults = {
   },
   yumi: { name: "Yumi", idle: "playful", reach: "often", ...personas.yumi },
   yukina: { name: "Yukina", idle: "cool", reach: "rarely", ...personas.yukina },
-  ryo: { name: "Ryo", idle: "calm", reach: "rarely", ...personas.ryo },
-  zyrelle: {
-    name: "Zyrelle",
-    idle: "elegant",
-    reach: "sometimes",
-    ...personas.zyrelle,
-  },
-  miyura: {
-    name: "Miyura",
-    idle: "dreamy",
-    reach: "sometimes",
-    ...personas.miyura,
-  },
 };
 
 // Adds characters that shipped after a profile was saved, built-ins first.
@@ -72,9 +59,6 @@ const geminiVoices = {
   mizune: "Zephyr",
   kinako: "Zephyr",
   yukina: "Zephyr",
-  ryo: "Puck",
-  zyrelle: "Zephyr",
-  miyura: "Zephyr",
 };
 function defaultVoice(settings, id) {
   if (settings.tts !== "Gemini" || !Object.hasOwn(geminiVoices, id)) return;

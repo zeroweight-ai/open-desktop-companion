@@ -5,22 +5,19 @@ import path from "node:path";
 import { execFileSync as run } from "node:child_process";
 import { build } from "esbuild";
 const rev = "7927b03e7f8790966cdc82a7cc921fbb63342622";
-const animation = path.resolve(
-  process.env.ZW_ANIMATION_DIR ||
-    "../Marketing/Youtube/VTubify/tools/vtube_animation",
-);
-const engine = path.resolve(process.env.ZW_ENGINE_DIR || "../Vtubify/engine"),
-  models = path.resolve(process.env.ZW_MODELS_DIR || "models");
+const animation = path.resolve(process.env.ZW_ANIMATION_DIR || "animation");
+const models = path.resolve(process.env.ZW_MODELS_DIR || "models");
 const require = createRequire(import.meta.url);
 const characters = Object.keys(require("../desktop/characters.cjs").defaults);
 const modelFiles = characters.flatMap((id) => [
   id + ".oac",
   id + ".cover.webp",
 ]);
+// Each character has a folder, such as models/yumi/yumi.oac.
+const modelPath = (name) => path.join(models, name.split(".")[0], name);
 for (const [variable, file] of Object.entries({
   ZW_ANIMATION_DIR: path.join(animation, "render/retarget.ts"),
-  ZW_ENGINE_DIR: path.join(engine, "node_modules/@vtubify/runtime"),
-  ZW_MODELS_DIR: modelFiles.map((name) => path.join(models, name)),
+  ZW_MODELS_DIR: modelFiles.map(modelPath),
 })) {
   const missing = [file].flat().find((name) => !fs.existsSync(name));
   if (missing)
@@ -215,10 +212,14 @@ cp(
   "dist/hermes/hermes_cli/local_runtime/catalog.json",
 );
 cp(".build/hermes/LICENSE", "dist/hermes/LICENSE");
-cp(engine + "/node_modules/fflate/LICENSE", "dist/fflate-LICENSE");
-cp(engine + "/LICENSE", "dist/VTubify-LICENSE");
-cp(engine + "/THIRD_PARTY.md", "dist/VTubify-notices.md");
-for (const name of modelFiles) cp(path.join(models, name), "dist/" + name);
+cp("node_modules/fflate/LICENSE", "dist/fflate-LICENSE");
+cp("engine/LICENSE", "dist/VTubify-LICENSE");
+cp("engine/THIRD_PARTY.md", "dist/VTubify-notices.md");
+// Characters that no longer ship must not stay behind in the package.
+for (const name of fs.readdirSync("dist"))
+  if (/\.(oac|cover\.webp)$/.test(name) && !modelFiles.includes(name))
+    fs.rmSync("dist/" + name);
+for (const name of modelFiles) cp(modelPath(name), "dist/" + name);
 cp("ui", "dist/ui");
 const flags = "node_modules/circle-flags/";
 const { languages } = require("../desktop/languages.cjs");
@@ -244,7 +245,6 @@ for (const code of new Set(Object.values(languages).flatMap(Object.keys))) {
 cp(flags + "LICENSE.md", "dist/circle-flags-LICENSE.md");
 await build({
   entryPoints: ["ui/panel.mjs"],
-  nodePaths: [engine + "/node_modules"],
   outfile: "dist/ui/panel.mjs",
   external: ["./pdf.min.mjs"],
   bundle: true,
@@ -290,7 +290,6 @@ await build({
 await build({
   entryPoints: ["ui/avatar.js"],
   outfile: "dist/ui/avatar.js",
-  nodePaths: [engine + "/node_modules"],
   bundle: true,
   minify: true,
 });

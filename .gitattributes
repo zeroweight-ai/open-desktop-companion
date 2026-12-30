@@ -1,3 +1,8 @@
 * text=auto eol=lf
 *.png binary
 *.woff2 binary
+*.webp binary
+*.oac binary
+*.onnx binary
+*.npz binary
+*.wav binary

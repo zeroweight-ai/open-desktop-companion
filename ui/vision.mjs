@@ -6,7 +6,7 @@ const followUp = [
 ];
 const eitherView = [
   // A visibility check can be the first request after starting the preview.
-  /^(?:(?:bay gio|gio|hien tai|vay|the|roi|ok) )*(?:(?:ban|anh|chi|em|may|yumi|mizune|kinako|yukina|ryo|zyrelle|miyura) )?(?:co )?(?:nhin )?thay (?:duoc |ro )?(?:chua|khong|gi chua)(?: a| ne| nhi| vay| ha)?$/,
+  /^(?:(?:bay gio|gio|hien tai|vay|the|roi|ok) )*(?:(?:ban|anh|chi|em|may|yumi|mizune|kinako|yukina) )?(?:co )?(?:nhin )?thay (?:duoc |ro )?(?:chua|khong|gi chua)(?: a| ne| nhi| vay| ha)?$/,
   /^(?:can you |do you )?see (?:it )?(?:yet|now)$/,
   /^(?:please )?(?:look|take a look|look again|what do you see|what can you see|can you see this|what is this|whats this)(?: please| now)?$/,
   /^(?:nhin thu|xem thu|nhin lai|(?:ban |anh |em )?(?:co )?(?:nhin )?thay (?:gi|chua|gi khong)|(?:day|cai nay) la (?:cai )?gi)(?: nao| di| nhe| a)?$/,
