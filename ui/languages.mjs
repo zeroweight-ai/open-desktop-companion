@@ -1,4 +1,4 @@
-import { languages, codeFor } from "../desktop/languages.cjs";
+import { languages, codeFor, spoken } from "../desktop/languages.cjs";
 const $ = (id) => document.getElementById(id);
 // Most people look for one of these, so they lead the list.
 const common = "en vi zh ja ko es fr de pt id th hi ar ru".split(" ");
@@ -19,18 +19,21 @@ function flag(code) {
 }
 
 // The button under the microphone, and the list it opens.
-export function languagePicker({ settings, save, restart, notice }) {
+export function languagePicker({ settings, chat, save }) {
   const dialog = $("languages"),
     search = $("languageSearch"),
     list = $("languageList");
   // A language the current service lacks falls back to automatic.
   const chosen = () => {
-    const { asr, language } = settings();
-    return codeFor(asr, language) ? language : "auto";
+    const { language } = chat();
+    return codeFor(settings().asr, language) ? language : "auto";
   };
   function draw() {
-    const code = chosen();
-    const label = code === "auto" ? "Auto-detect" : nativeName(code);
+    const code = spoken(chat(), settings().asr);
+    const label =
+      code === "auto"
+        ? "Auto-detect"
+        : (chosen() === "auto" ? "Auto: " : "") + nativeName(code);
     $("languageName").textContent = label;
     $("languageFlag").replaceChildren(flag(code));
     $("language").setAttribute("aria-label", "Spoken language: " + label);
@@ -74,19 +77,23 @@ export function languagePicker({ settings, save, restart, notice }) {
     list.replaceChildren(
       ...(query
         ? []
-        : [option("auto", "Auto-detect", "Works out what you’re speaking")]),
+        : [
+            option(
+              "auto",
+              "Auto-detect",
+              "Goes by this chat, or by what it hears",
+            ),
+          ]),
       ...matches.map(({ code, name, native }) => option(code, native, name)),
     );
     $("languageEmpty").hidden = !!list.childElementCount;
   }
-  async function choose(code) {
+  function choose(code) {
     const changed = code !== chosen();
     dialog.close();
     if (!changed) return;
-    if (!(await save(code)))
-      return notice("Couldn’t save the language. Try again.");
+    save(code);
     draw();
-    restart();
   }
   $("language").onclick = () => {
     search.value = "";

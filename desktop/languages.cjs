@@ -32,4 +32,21 @@ function codeFor(provider, language) {
   const codes = languages[provider];
   return codes && Object.hasOwn(codes, language) ? codes[language] : undefined;
 }
-module.exports = { languages, codeFor };
+// What the microphone listens for in a chat: the user's own choice there, else
+// what the chat is written in, else whatever the service hears.
+function spoken(chat, provider) {
+  return (
+    [chat?.language, chat?.heard?.code].find((code) =>
+      codeFor(provider, code),
+    ) || "auto"
+  );
+}
+// Worked out again after 1, 2, 4, 8… messages, so a changed chat is noticed
+// with only a handful of requests.
+function unheard(chat) {
+  const lines = chat.rows.filter((row) => row.text).length;
+  return !chat.language && lines > 0 && lines >= 2 * (chat.heard?.lines || 0)
+    ? lines
+    : 0;
+}
+module.exports = { languages, codeFor, spoken, unheard };

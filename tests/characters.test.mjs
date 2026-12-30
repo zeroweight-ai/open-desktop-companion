@@ -13,7 +13,7 @@ test("custom characters keep their chat ID and isolate prompt, knowledge and voi
     name: "Nova",
     prompt: "Be brief.",
     knowledge: "Today is a holiday.",
-    voice: { provider: "Deepgram", id: "aura-2-luna-en" },
+    voice: { provider: "Cartesia", id: "luna-voice" },
   };
   const settings = {
     characters: { ...profiles.defaults, [id]: profile },
@@ -25,7 +25,7 @@ test("custom characters keep their chat ID and isolate prompt, knowledge and voi
   assert.ok(chats.update(book, { chat, activeId: chat.id }));
   profile.name = "Renamed";
   assert.equal(chats.activeChat(book).character, id);
-  assert.equal(profiles.speech(settings, id).voices.Deepgram, profile.voice.id);
+  assert.equal(profiles.speech(settings, id).voices.Cartesia, profile.voice.id);
   assert.equal(profiles.speech(settings, "yumi").tts, "Gemini");
   assert.match(profiles.instructions(profile), /Be brief.[\s\S]*holiday/);
   assert.match(profiles.instructions(settings.characters.yumi), /You are Yumi/);
@@ -36,8 +36,8 @@ test("custom characters keep their chat ID and isolate prompt, knowledge and voi
     false,
   );
 });
-test("new profiles start with Zera", () => {
-  assert.equal(Object.keys(profiles.defaults)[0], "zera");
+test("new profiles start with Mizune", () => {
+  assert.equal(Object.keys(profiles.defaults)[0], "mizune");
 });
 test("built-in characters have fitting Gemini voices by default", () => {
   const settings = {

@@ -271,6 +271,12 @@ fs.writeFileSync(
   desktopIcon(fs.readFileSync("ui/mark.png")),
 );
 await build({
+  entryPoints: ["ui/bubble.js"],
+  outfile: "dist/ui/bubble.js",
+  bundle: true,
+  minify: true,
+});
+await build({
   entryPoints: ["ui/avatar.js"],
   outfile: "dist/ui/avatar.js",
   nodePaths: [engine + "/node_modules"],
@@ -280,7 +286,7 @@ await build({
 const probe = {
   v: 1,
   id: 1,
-  model: "gpt-4.1-mini",
+  model: "gpt-6.1-terra",
   character: "Yumi",
   history: [{ role: "user", text: "Hello" }],
 };

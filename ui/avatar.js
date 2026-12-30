@@ -2,13 +2,15 @@ import { AvatarFit } from "./avatar-fit.mjs";
 import { readOac } from "@vtubify/format";
 import { Avatar } from "@vtubify/runtime";
 import { AvatarView } from "@vtubify/renderer-webgl";
+import { paint } from "./colors.mjs";
 import { Performer, moveBody } from "./performer.mjs";
 let cue;
 const performer = new Performer({
   calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
 });
 const canvas = document.querySelector("canvas"),
-  bridge = window.zw;
+  bridge = window.zw,
+  plate = document.getElementById("plate");
 const name = location.search.slice(1).split("&")[0];
 let pose = {},
   visible = true,
@@ -29,7 +31,15 @@ bridge.on((kind, value) => {
       cue = value.cue;
       if (cue) performer.react(cue);
     }
+    performer.hold(value.upset);
     pose = value;
+  }
+  if (kind === "plate") {
+    document.body.classList.toggle("lifted", !!value);
+    if (value) {
+      paint(plate, name);
+      plate.firstElementChild.textContent = value;
+    }
   }
   if (kind === "idle") performer.setIdle(value);
   if (kind === "visible") visible = value;
@@ -80,7 +90,11 @@ async function start() {
   avatar.behaviors.options.autoBlink = false;
   avatar.behaviors.options.idleSway = false;
   const fit = new AvatarFit(view.frame());
-  const initial = fit.measure(avatar.positions, innerWidth, innerHeight);
+  const initial = fit.measure(
+    avatar.positions,
+    innerWidth,
+    canvas.clientHeight,
+  );
   bridge.send("avatarSize", { name, ...initial.size });
   let lastYaw = 0;
   function frame(now) {
@@ -103,7 +117,11 @@ async function start() {
     }
     lastYaw = yaw;
     moveBody(avatar.positions, root, fit.body);
-    const framing = fit.measure(avatar.positions, innerWidth, innerHeight);
+    const framing = fit.measure(
+      avatar.positions,
+      innerWidth,
+      canvas.clientHeight,
+    );
 
     view.options.pan = framing.pan;
     view.options.zoom = framing.zoom;
@@ -156,21 +174,30 @@ async function start() {
         name,
         count,
         pixels.length / 4,
-        [Math.round(innerWidth / 2), Math.round(innerHeight / 2)],
+        [Math.round(innerWidth / 2), Math.round(canvas.clientHeight / 2)],
       ]);
     }
     if (!drag) {
       pixel[3] = 0;
-      if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)
+      if (x >= 0 && y >= 0 && x < innerWidth && y < canvas.clientHeight)
         gl.readPixels(
           Math.floor((x * canvas.width) / innerWidth),
-          canvas.height - 1 - Math.floor((y * canvas.height) / innerHeight),
+          canvas.height -
+            1 -
+            Math.floor((y * canvas.height) / canvas.clientHeight),
           1,
           1,
           gl.RGBA,
           gl.UNSIGNED_BYTE,
           pixel,
         );
+      // The plate can be dragged too.
+      if (document.body.classList.contains("lifted")) {
+        const box = plate.getBoundingClientRect();
+        if (y >= box.top)
+          pixel[3] =
+            x >= box.left && x <= box.right && y <= box.bottom ? 255 : 0;
+      }
       if (canvas.dataset.ready) canvas.dataset.hit = String(pixel[3] > 20);
       if (hit !== pixel[3] > 20) {
         hit = !hit;

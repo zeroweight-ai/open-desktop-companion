@@ -6,14 +6,15 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'"
     />
-    <title>ZeroWeight</title>
+    <title>ZeroWeight AI</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <div id="titlebar"></div>
     <button id="shade" aria-label="Close chat history" tabindex="-1"></button>
     <aside id="sidebar" aria-label="Chat history">
       <div class="line brandLine">
-        <img class="brand" src="mark.png" alt="" /><strong>ZeroWeight</strong
+        <img class="brand" src="mark.png" alt="" /><strong>ZeroWeight AI</strong
         ><span class="grow"></span>
         <button
           class="icon"
@@ -60,6 +61,30 @@
           </svg>
         </button></div
     ></template>
+    <dialog id="memories" aria-labelledby="memoriesTitle">
+      <div class="line">
+        <h2 id="memoriesTitle" class="grow" tabindex="-1"></h2>
+        <button
+          class="icon"
+          id="closeMemories"
+          aria-label="Close"
+          title="Close"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </div>
+      <input
+        id="memorySearch"
+        type="search"
+        placeholder="Search memories"
+        aria-label="Search memories"
+      />
+      <ul id="memoryList"></ul>
+      <p id="memoryEmpty" role="status"></p>
+      <button type="button" id="bondReset" class="quiet">Start over</button>
+    </dialog>
     <dialog id="createChat" aria-labelledby="createTitle">
       <div class="line">
         <h2 id="createTitle" class="grow">Who do you want to chat with?</h2>
@@ -154,12 +179,13 @@
           <div class="hearts" aria-hidden="true"></div>
           <p id="bondNext"></p>
         </div>
-        <div id="bondNotes">
-          <h3 id="bondTitle"></h3>
-          <ul id="bondList"></ul>
-          <p id="bondEmpty"></p>
-          <button type="button" id="bondReset" class="quiet">Start over</button>
-        </div>
+        <p id="bondUpset" hidden><strong></strong><span></span></p>
+        <button type="button" id="openMemories">
+          <span class="grow">Memories</span><span id="bondCount"></span>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m9 5 7 7-7 7" />
+          </svg>
+        </button>
       </section>
       <div id="update" class="bar" role="status" hidden>
         <span></span>
@@ -501,6 +527,29 @@
               <div class="rows">
                 <label
                   ><span
+                    >Companions write first<small
+                      >A hello or a follow-up when it feels right, from one of
+                      them at a time. Uses a little of your AI service.</small
+                    ></span
+                  ><select id="reach">
+                    <option value="off">Never</option>
+                    <option value="few">Up to 2 a day</option>
+                    <option value="more">Up to 4 a day</option>
+                  </select></label
+                >
+                <label id="quietRow"
+                  ><span>Quiet hours</span
+                  ><select id="quiet">
+                    <option value="22-7">10 PM to 7 AM</option>
+                    <option value="23-8">11 PM to 8 AM</option>
+                    <option value="0-9">Midnight to 9 AM</option>
+                    <option value="none">None</option>
+                  </select></label
+                >
+              </div>
+              <div class="rows">
+                <label
+                  ><span
                     >Do tasks on this computer<small
                       >Uses files, apps and the web through Hermes Agent. Most
                       actions run without asking.</small
@@ -578,6 +627,14 @@
               ></select>
             </label>
             <small id="idleAbout"></small>
+            <label
+              >Writes to you first<select id="profileReach">
+                <option value="often">Often</option>
+                <option value="sometimes">Sometimes</option>
+                <option value="rarely">Rarely</option>
+                <option value="never">Never</option>
+              </select>
+            </label>
           </form>
           <section id="profileVoices" aria-labelledby="voiceLabel" hidden>
             <h4 id="voiceLabel">Voice</h4>

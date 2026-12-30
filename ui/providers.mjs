@@ -1,6 +1,6 @@
 export const providers = {
   llm: ["OpenAI", "Claude", "DeepSeek"],
-  tts: ["Gemini", "Cartesia", "ElevenLabs", "Deepgram"],
+  tts: ["Gemini", "Cartesia", "ElevenLabs"],
   asr: ["Deepgram", "ElevenLabs", "Gemini"],
 };
 // One key from these covers both listening and speaking.
@@ -9,7 +9,6 @@ export const voiceServices = providers.tts.filter((p) =>
 );
 export const accounts = ["OpenAI"];
 export const voiceDefaults = {
-  Deepgram: "aura-2-thalia-en",
   Gemini: "Kore",
   Cartesia: "a0e99841-438c-4a64-b679-ae501e7d6091",
   ElevenLabs: "EXAVITQu4vr4xnSDxMaL",
@@ -20,7 +19,7 @@ export const keyPages = {
   DeepSeek: "https://platform.deepseek.com/api_keys",
   Gemini: "https://aistudio.google.com/apikey",
   Deepgram: "https://console.deepgram.com/",
-  ElevenLabs: "https://elevenlabs.io/app/settings/api-keys",
+  ElevenLabs: "https://elevenlabs.io/app/developers/api-keys",
   Cartesia: "https://play.cartesia.ai/keys",
 };
 
@@ -44,4 +43,14 @@ export function withVoice(settings, provider, { tts, asr }) {
   }
   next.voices = { ...voiceDefaults, ...next.voices };
   return next;
+}
+
+// Models that answer without thinking first, best for chatting first.
+// Checked against OpenAI's model pages on December 30, 2026.
+export const quickModels = ["gpt-6.1-terra", "gpt-6-luna"];
+export function firstModel(models = []) {
+  return (
+    quickModels.find((slug) => models.some((m) => m.slug === slug)) ||
+    models[0]?.slug
+  );
 }

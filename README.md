@@ -14,7 +14,7 @@
   <a href="https://github.com/zeroweight-ai/open-desktop-companion/issues/new/choose">Open an issue</a>
 </p>
 
-ZeroWeight is an AI desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, tap the microphone to talk, or hide the chat window and continue hands-free. Use the sidebar to find or start chats and choose a character for each conversation.
+ZeroWeight AI is a desktop companion with animated avatars, voice chat and optional Hermes Agent tools. Type a message, tap the microphone to talk, or hide the chat window and continue hands-free. Use the sidebar to find or start chats and choose a character for each conversation.
 
 **Platform support** · Tested locally on Apple Silicon. Windows x64 still needs device testing. The full app requires external avatar models, the VTubify engine and motion assets. These inputs and packaged builds are excluded from this repository.
 

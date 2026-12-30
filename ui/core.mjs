@@ -65,84 +65,6 @@ export function fileText({ id, name, text, path, shortened }) {
     `\n[End of File #${id}]`
   );
 }
-// Minutes and hours matter to a conversation. Seconds do not.
-function elapsed(ms) {
-  const minutes = Math.round(ms / 60000);
-  if (!(minutes >= 10)) return "";
-  if (minutes < 90) return minutes + " minutes";
-  const hours = Math.round(minutes / 60);
-  return hours < 36 ? hours + " hours" : Math.round(hours / 24) + " days";
-}
-const greeting =
-  /^(?:xin chào|chào|alo|hello|hi|hey|hê lô|cảm ơn|cám ơn|thanks?|thank you|good (?:morning|evening|night)|bye|tạm biệt)(?:[\s,]+(?:bạn|em|anh|chị|cậu|mọi người|nha|nhé|nhiều|there|you|again|so much)){0,3}[\s.!?~]*$/iu;
-// Keep local acknowledgments in the transcript but out of the model context.
-function acknowledgment(question, variant) {
-  const text = question.toLowerCase().normalize("NFC");
-  // Nobody answers "hello" with "one moment".
-  if (greeting.test(text.trim())) return "";
-  const vi =
-    /[ăâđêôơưạ-ỹàáãèéìíòóõùúý]|\b(?:xem|minh|giup|khong|tim kiem|bai gi|gan day|cho toi|mo youtube)\b/u.test(
-      text,
-    );
-  const youtube = /\byoutube\b/.test(text);
-  const lookup =
-    /\b(?:check|look up|search|find|latest|xem|kiem tra|tim)\b|tìm|kiểm tra|tra cứu/u.test(
-      text,
-    );
-  if (vi) {
-    if (/(?:mở|bật|phát) nhạc(?:\s|$)/u.test(text))
-      return "Để mình mở nhạc cho bạn nghe nha.";
-    if (youtube)
-      return variant
-        ? "Để mình coi thử trên YouTube nha."
-        : "Để mình xem trên YouTube nhé.";
-    if (lookup)
-      return variant ? "Để mình coi thử nha." : "Để mình xem chút nhé.";
-    return variant ? "Chờ mình chút nha." : "Cho mình một chút nhé.";
-  }
-  if (/[^\p{Script=Latin}\p{P}\p{N}\p{Z}\p{S}\s]/u.test(text)) return "";
-  if (youtube)
-    return variant ? "Let me check YouTube." : "I'll take a look on YouTube.";
-  if (lookup) return variant ? "Let me check." : "I'll take a look.";
-  return variant ? "Give me a second." : "One moment.";
-}
-// Once the app has spoken, hold only likely pre-tool lead-ins. The tool
-// boundary confirms that the short sentence was a preamble, not the answer.
-const leadIns = [
-  "để mình ",
-  "để tui ",
-  "để em ",
-  "để tôi ",
-  "để tớ ",
-  "cho mình một chút",
-  "chờ mình ",
-  "đợi mình ",
-  "let me ",
-  "i’ll ",
-  "i'll ",
-  "i will ",
-  "give me a ",
-  "one moment",
-  "just a moment",
-];
-function possibleLeadIn(text) {
-  const normalized = text.trimStart().toLowerCase();
-  if (
-    ["okay", "oke", "ừ", "dạ", "sure", "alright"].some((word) =>
-      word.startsWith(normalized),
-    )
-  )
-    return true;
-  const start = normalized.replace(
-    /^(?:ok(?:ay|e)?|ừ|dạ|sure|alright)[, !.]+/u,
-    "",
-  );
-  if (text.length > 180 || /[.!?…]\s*\S/u.test(start)) return false;
-  return leadIns.some(
-    (prefix) => prefix.startsWith(start) || start.startsWith(prefix),
-  );
-}
-
 export class Conversation {
   generation = 0;
   active = null;
@@ -167,35 +89,6 @@ export class Conversation {
     });
     if (this.trace.length > 1024) this.trace.shift();
   }
-  // Conversation needs no waiting phrase: the answer would land right on top of
-  // it. Only a running tool or an unusually long silence earns one.
-  waitForReply(question, show) {
-    this.clearWait();
-    const id = this.generation;
-    this.acknowledge = () => {
-      this.clearWait();
-      if (this.generation !== id || !this.active || this.active.text) return;
-      const text = acknowledgment(question, this.lastVariant);
-      if (!text) return;
-      this.lastVariant = !this.lastVariant;
-      const { turn, source, character } = this.active;
-      this.rows.push({
-        turn,
-        source,
-        character,
-        role: "assistant",
-        acknowledgment: true,
-        text,
-      });
-      this.leadIn = "";
-      show(text);
-    };
-    this.waitTimer = setTimeout(this.acknowledge, 8000);
-  }
-  clearWait() {
-    clearTimeout(this.waitTimer);
-    this.waitTimer = this.acknowledge = undefined;
-  }
   finishActivity(outcome) {
     if (!this.activity) return;
     const elapsed = Math.round(this.clock() - this.started);
@@ -207,9 +100,7 @@ export class Conversation {
     this.activity = null;
   }
   stop() {
-    this.leadIn = undefined;
     this.finishActivity("Stopped");
-    this.clearWait();
     const a = this.active;
     this.generation++;
     if (a?.text) this.rows.push({ ...a, interrupted: true });
@@ -221,7 +112,10 @@ export class Conversation {
     const turn = retry ? this.rows.at(-1).turn : crypto.randomUUID();
     if (!retry)
       this.rows.push({ turn, role: "user", source, text, at: Date.now() });
-    else delete this.rows.at(-1).frameSource;
+    else {
+      delete this.rows.at(-1).frameSource;
+      this.rows.at(-1).at = Date.now();
+    }
     this.started = this.clock();
     this.activity = this.rows.at(-1).activity = { steps: [] };
     this.pendingFrame = null;
@@ -238,6 +132,7 @@ export class Conversation {
   }
   modelHistory() {
     // Evict in batches so long chats retain a common prefix across turns.
+    // Earlier versions added waiting lines the model never wrote.
     const history = this.rows.filter((row) => !row.acknowledgment);
     const start = Math.max(0, Math.ceil((history.length - 40) / 8) * 8);
     const recent = history.slice(start);
@@ -282,11 +177,13 @@ export class Conversation {
         if (row.activity && row.activity.outcome !== "Completed")
           text +=
             "\n[This request ended before it was finished and is now closed.]";
-        const next = recent.slice(i + 1).find((m) => m.role === "user");
-        const gap = elapsed(next?.at - row.at);
-        if (gap) text += "\n[The next message came " + gap + " later.]";
       }
-      return { role, text };
+      return {
+        role,
+        text,
+        ...(row.at && (role === "user" || row.reach) && { at: row.at }),
+        ...(row.reach && { reach: true }),
+      };
     });
   }
   refine({ id, original, text }) {
@@ -309,11 +206,6 @@ export class Conversation {
     const a = this.active;
     if (!a || this.generation !== id || seq <= a.seq) return false;
     a.seq = seq;
-    if (
-      (kind === "delta" && text?.trim()) ||
-      ["error", "auth", "done"].includes(kind)
-    )
-      this.clearWait();
     // Only record a frame once the provider produces output for this turn.
     if (
       this.pendingFrame &&
@@ -332,30 +224,8 @@ export class Conversation {
       a.cue = text;
       return true;
     }
-    if (this.leadIn !== undefined) {
-      if (kind === "delta") {
-        text = this.leadIn + text;
-        if (possibleLeadIn(text)) {
-          this.leadIn = text;
-          return false;
-        }
-        this.leadIn = undefined;
-      } else if (kind === "tool") {
-        this.leadIn = "";
-      } else if (kind === "done" || kind === "message") {
-        if (this.leadIn) a.text = this.leadIn;
-        if (this.leadIn || kind === "done") this.leadIn = undefined;
-      }
-    }
     const elapsed = Math.round(this.clock() - this.started);
     if (kind === "tool") {
-      if (a.text) {
-        // It already said what it's doing, in its own words.
-        this.clearWait();
-      } else if (this.acknowledge && !this.activity.steps.length) {
-        clearTimeout(this.waitTimer);
-        this.waitTimer = setTimeout(this.acknowledge, 2500);
-      }
       this.activity.steps.push({
         id: text?.id,
         name: text?.name || text,

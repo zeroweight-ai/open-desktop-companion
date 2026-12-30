@@ -8,8 +8,8 @@ const pkg = JSON.parse(fs.readFileSync("package.json"));
 const { platform, arch } = process;
 const mac = platform === "darwin";
 const target = platform + "-" + arch;
-const folder = path.resolve("release/ZeroWeight-" + target);
-const app = path.join(folder, "ZeroWeight.app");
+const folder = path.resolve("release/ZeroWeight AI-" + target);
+const app = path.join(folder, "ZeroWeight AI.app");
 const out = path.resolve("release/updates");
 const name = `ZeroWeight-${pkg.version}-${target}.zip`;
 const zip = path.join(out, name);
@@ -19,7 +19,7 @@ const built = JSON.parse(
   fs.readFileSync(
     path.join(
       folder,
-      mac ? "ZeroWeight.app/Contents/Resources" : "resources",
+      mac ? "ZeroWeight AI.app/Contents/Resources" : "resources",
       "app/package.json",
     ),
   ),
@@ -60,7 +60,7 @@ fs.writeFileSync(
           version: pkg.version,
           updateTo: {
             version: pkg.version,
-            name: "ZeroWeight " + pkg.version,
+            name: "ZeroWeight AI " + pkg.version,
             pub_date: new Date().toISOString(),
             url: base + "/" + name,
           },

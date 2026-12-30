@@ -1,9 +1,11 @@
+import { paint } from "./colors.mjs";
 import {
   isConnected,
   keyPages,
   providers,
   voiceServices,
   withVoice,
+  firstModel,
 } from "./providers.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -136,7 +138,7 @@ export function onboarding({
           },
           aria: { pressed: chosen },
         },
-        el("img", { src: image(id), alt: "" }),
+        paint(el("img", { src: image(id), alt: "" }), id),
         characterName(id),
       );
       list.append(card);
@@ -197,7 +199,7 @@ export function onboarding({
       const models = result.models || [];
       const model = models.some((m) => m.slug === current().model)
         ? current().model
-        : models[0]?.slug;
+        : firstModel(models);
       if (
         await store({
           llm: provider,

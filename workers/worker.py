@@ -44,7 +44,7 @@ def request(data):
 
 
 if "--stage" in sys.argv:
-    request(dict(v=1, model="gpt-4.1-mini", character="Yumi",
+    request(dict(v=1, model="gpt-6.1-terra", character="Yumi",
                  history=[dict(role="user", text="Hello")]))
     for module in tuple(sys.modules.values()):
         path = Path(getattr(module, "__file__", "") or "").resolve()

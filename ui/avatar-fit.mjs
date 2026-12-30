@@ -20,10 +20,11 @@ export class AvatarFit {
     let size;
     if (!this.bounds) {
       const unit = this.frame.height;
+      const side = 0.13 * unit;
       this.body = { x: (left + right) / 2, bottom, height: bottom - top };
       this.bounds = {
         // Room to sway, lean and swing hair on both sides and above.
-        width: right - left + 0.26 * unit,
+        width: right - left + 2 * side,
         // The art ends at the waist. Keep that edge just below the window, so
         // the character rises from it and can bob without floating.
         height: bottom - top + 0.09 * unit - 0.055 * unit,
@@ -32,6 +33,7 @@ export class AvatarFit {
       size = {
         width: this.bounds.width / unit,
         height: this.bounds.height / unit,
+        side: side / unit,
       };
     }
     const scale = Math.min(

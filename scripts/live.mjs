@@ -10,7 +10,7 @@ assert.ok(
 assert.ok(
   (lane === "mic"
     ? ["Deepgram", "Gemini", "ElevenLabs"]
-    : ["Deepgram", "Cartesia", "ElevenLabs", "Gemini"]
+    : ["Cartesia", "ElevenLabs", "Gemini"]
   ).includes(provider) && ["mic", "out"].includes(lane),
 );
 const key = process.env.ZW_TEST_KEY;

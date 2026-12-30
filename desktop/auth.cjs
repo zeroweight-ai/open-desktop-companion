@@ -71,7 +71,7 @@ function authorize(provider, open, host, previous, signal) {
       );
       auth.search = new URLSearchParams(
         router
-          ? { ...pkce, callback_url: redirect_uri, key_label: "ZeroWeight" }
+          ? { ...pkce, callback_url: redirect_uri, key_label: "ZeroWeight AI" }
           : {
               ...pkce,
               redirect_uri,
@@ -89,7 +89,7 @@ function authorize(provider, open, host, previous, signal) {
                   }
                 : {
                     client_id: "dynamic_agent_client",
-                    agent_name_hint: "ZeroWeight",
+                    agent_name_hint: "ZeroWeight AI",
                   }),
             },
       );
@@ -121,11 +121,11 @@ function authorize(provider, open, host, previous, signal) {
               client === "dynamic_agent_client" ||
               (previous && client !== previous.client)))
         ) {
-          res.end("Sign-in declined. Return to ZeroWeight.");
+          res.end("Sign-in declined. Return to ZeroWeight AI.");
           return finish(Error("Denied"));
         }
         res.end(
-          "Return to ZeroWeight to finish connecting. You can close this tab.",
+          "Return to ZeroWeight AI to finish connecting. You can close this tab.",
         );
         finish(null, {
           client,

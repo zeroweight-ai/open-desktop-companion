@@ -61,6 +61,13 @@ def turn(data):
             parts.append(text)
             send("delta", text)
 
+    # GPT marks what it says before a tool as commentary, which skips the stream.
+    def aside(text, already_streamed=False):
+        if text and not already_streamed:
+            if parts and not parts[-1].endswith("\n"):
+                stream("\n")
+            stream(text.strip() + "\n")
+
     # Quick replies think as little as the model allows. Tasks get more.
     thinking = data.get("thinking")
 
@@ -91,7 +98,7 @@ def turn(data):
 
     router = data["provider"] == "OpenRouter"
     route = data.get("route")
-    plan = data["provider"] == "OpenAI" and data.get("method") == "account"
+    openai = data["provider"] == "OpenAI"
     history = [{"role": row["role"], "content": row["text"]}
                for row in data["history"][-42:] if row["role"] in ("user", "assistant")]
     question = history.pop()["content"]
@@ -105,8 +112,7 @@ def turn(data):
     elif router:
         model, provider, base = "openai/gpt-4.1-mini", "openrouter", "https://openrouter.ai/api/v1"
     else:
-        model = data["model"] if plan else "gpt-4.1-mini"
-        provider, base = "openai", "https://api.openai.com/v1"
+        model, provider, base = data["model"], "openai", "https://api.openai.com/v1"
     set_approval_callback(approve)
     agent_class = VisionAgent if data.get("parts") else AIAgent
     browser_hint = ""
@@ -122,13 +128,13 @@ def turn(data):
                 "pages in a new tab. Report any sign-in or playback block honestly.")
     agent = agent_class(
         model=model, provider=provider, base_url=base,
-        api_mode="anthropic_messages" if claude else "codex_responses" if plan else "chat_completions",
+        api_mode="anthropic_messages" if claude else "codex_responses" if openai else "chat_completions",
         gateway_session_key=data.get("cacheKey"), reasoning_config=effort(thinking),
         api_key=data.pop("secret"), cwd=os.getcwd(), quiet_mode=True,
         skip_context_files=True, skip_memory=True, skip_background_review=data["private"],
         # Characters keep separate memories in the app. These tools share one across all of them.
         disabled_toolsets=["memory", "session_search"],
-        max_iterations=60, stream_delta_callback=stream, tool_start_callback=tool_start,
+        max_iterations=60, stream_delta_callback=stream, interim_assistant_callback=aside, tool_start_callback=tool_start,
         clarify_callback=clarify, tool_complete_callback=tool_complete,
         ephemeral_system_prompt=(
             "Give concise answers in the "

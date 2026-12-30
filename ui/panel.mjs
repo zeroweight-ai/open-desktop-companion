@@ -1,4 +1,6 @@
+import { paint } from "./colors.mjs";
 import { languagePicker } from "./languages.mjs";
+import { languages, spoken, unheard } from "../desktop/languages.cjs";
 import { styleFor } from "./reactions.mjs";
 import { needsFrame, RecentViews } from "./vision.mjs";
 import { renderMarkdown } from "./markdown.mjs";
@@ -9,11 +11,17 @@ import { sidebar, confirmDelete } from "./sidebar.mjs";
 import { onboarding } from "./onboarding.mjs";
 import { tour } from "./tour.mjs";
 import { bondView } from "./bond.mjs";
+import bonds from "../desktop/bonds.cjs";
 import { activityView } from "./activity.mjs";
 import { Conversation, fileText } from "./core.mjs";
 import { AudioSession, captureNode } from "./audio.mjs";
 const $ = (id) => document.getElementById(id),
   bridge = window.zw;
+// macOS draws its window buttons over the page. Leave them a strip.
+document.documentElement.classList.toggle(
+  "mac",
+  navigator.userAgent.includes("Macintosh"),
+);
 const state = await bridge.ask("init");
 import { setup } from "./settings.mjs";
 const c = new Conversation();
@@ -142,11 +150,25 @@ function status() {
     motion: motionFrame,
     lips,
     cue,
+    upset: upsetNow(),
     thinking: !!c.active && !audio.speaking,
   });
 }
+// A real hurt stays on the face, softening through the day.
+function upsetNow() {
+  const upset = !s.incognito && bonds.upset(state.bonds[current.character]);
+  if (!upset) return;
+  const age = (Date.now() - upset.at) / 86400000;
+  return {
+    emotion: upset.emotion,
+    strength: Math.min(1, Number(s.expression)) * (1 - 0.5 * age),
+  };
+}
 const audio = new AudioSession({
-  settings: speechSettings,
+  settings: () => ({
+    ...speechSettings(),
+    language: spoken(current, s.asr),
+  }),
   notice,
   submit,
   stop,
@@ -162,7 +184,6 @@ const audio = new AudioSession({
   },
   failed: () => (speakTurn = false),
   mark: (k, origin = voiceEnd) => {
-    if (audio.out?.row?.waiting) return;
     c.mark(k);
     if (origin && k === "playback") {
       const metric = "voice-end-to-" + k;
@@ -228,6 +249,7 @@ function showBond() {
   $("bond").hidden = !!s.incognito;
   if (s.incognito) $("bondCard").hidePopover();
   relationship.show(current.character, state.bonds[current.character]);
+  status();
 }
 function save(chat = current, deleted) {
   const patch = { chat, activeId: current.id, deleted };
@@ -248,6 +270,7 @@ function rememberDraft() {
 }
 function activate(chat, deleted) {
   current = chat;
+  delete chat.unread;
   c.session = chat.id;
   c.character = chat.character;
   c.rows = chat.rows;
@@ -260,6 +283,7 @@ function activate(chat, deleted) {
   notice("");
   if (s.incognito) bridge.send("privateCharacter", chat.character);
   save(chat, deleted);
+  language.draw();
   render();
   if (mode === "text") input.focus();
 }
@@ -269,6 +293,31 @@ function leaveChat() {
   stop();
   rememberDraft();
 }
+// A character wrote first. Their message joins their latest chat.
+function receiveReach({ character, chat: id, text, at, seen }) {
+  if (s.incognito || c.active) return;
+  const chat =
+    book.chats.find((chat) => chat.id === id) || chats.newChat(character);
+  chat.rows.push({
+    turn: crypto.randomUUID(),
+    role: "assistant",
+    source: "text",
+    text,
+    character,
+    at,
+    reach: true,
+  });
+  chat.updated = at;
+  if (!seen) chat.unread = true;
+  save(chat);
+  if (chat === current) render();
+}
+function markRead() {
+  if (!current.unread) return;
+  delete current.unread;
+  save();
+}
+window.addEventListener("focus", markRead);
 function selectChat(chat) {
   if (current === chat) return;
   leaveChat();
@@ -346,7 +395,6 @@ function item(m, last) {
   const body = document.createElement("div");
   body.innerHTML = renderMarkdown(m.text);
   if (m === c.active) el.hidden = !m.text;
-  if (m.acknowledgment) el.classList.add("acknowledgment");
   if (lastUpload && m.role === "user" && m.turn === lastUpload.turn) {
     for (const { id, url } of lastUpload.items) {
       if (!url) continue;
@@ -368,7 +416,7 @@ function item(m, last) {
   }
   if (m.role === "assistant") {
     const portrait = new Image();
-    portrait.src = image(m.character);
+    paint(portrait, m.character ?? current.character).src = image(m.character);
     portrait.alt = "";
     title.prepend(portrait);
   }
@@ -407,6 +455,7 @@ function item(m, last) {
   }
   if (
     last &&
+    !m.reach &&
     !c.active &&
     !c.rows.some(
       (row) =>
@@ -457,14 +506,8 @@ function render(scroll = true) {
     img.src = image();
     img.alt = "";
     const title = document.createElement("h2");
-    const known = state.bonds[current.character];
-    title.textContent =
-      "Hi, I’m " +
-      name() +
-      "." +
-      (s.incognito || known?.score || known?.memories.length
-        ? ""
-        : " What should I call you?");
+    // Only the model speaks for a character, so this is the app's own label.
+    title.textContent = "Chat with " + name();
     div.append(img, title);
     if (prefs.ready("llm")) {
       const list = document.createElement("div");
@@ -583,7 +626,7 @@ async function startSharing() {
       notice(
         screen
           ? "Screen sharing didn’t start. If you didn’t cancel it, allow screen recording."
-          : "ZeroWeight can’t use your camera. Allow it, then try again.",
+          : "ZeroWeight AI can’t use your camera. Allow it, then try again.",
         screen ? "screen" : "camera",
       );
     }
@@ -696,13 +739,6 @@ async function submit(text, source, retry = false, lastVoice, items = []) {
     const sourceName = (recalled ?? vision).screen ? "screen" : "camera";
     c.pendingFrame = recalled ? "earlier " + sourceName : sourceName;
   }
-  c.waitForReply(text, (message) => {
-    const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
-    save();
-    render(follow);
-    if (speakTurn && !audio.out && !$("agentPrompt").open)
-      audio.reply({ text: message, waiting: true }, true);
-  });
   bridge.send("agent", {
     id,
     source,
@@ -782,6 +818,7 @@ function startTalking() {
   if (!prefs.ready("llm")) return need("llm", { then: startTalking });
   if (!prefs.ready("asr")) return need("asr", { then: startTalking });
   audio.listen();
+  learnLanguage();
 }
 $("speaker").onclick = () => bridge.send("avatarVisible", !avatarVisible);
 $("hands").onclick = () => {
@@ -790,22 +827,42 @@ $("hands").onclick = () => {
 };
 const language = languagePicker({
   settings: () => s,
-  notice,
-  async save(code) {
-    const next = { ...s, language: code };
-    const ok = await bridge
-      .ask("save", { settings: next, keys: {}, uploads: {} })
-      .catch(() => false);
-    if (ok) s = next;
-    return ok;
-  },
-  // Already listening: reconnect, so the next words use the new language.
-  restart() {
-    if (!audio.mic || audio.mic.released) return;
-    audio.closeMic();
-    startTalking();
+  chat: () => current,
+  // The choice belongs to this chat. Auto-detect goes by the chat again.
+  save(code) {
+    if (code === "auto") {
+      delete current.language;
+      delete current.heard;
+    } else current.language = code;
+    save();
+    audio.speak(spoken(current, s.asr));
+    learnLanguage();
   },
 });
+// Reads the language from the chat with one small request. Listening starts
+// without waiting for it, and switches over when the answer comes.
+const learning = new WeakSet();
+async function learnLanguage(chat = current) {
+  const lines = unheard(chat);
+  if (!lines || learning.has(chat) || !prefs.ready("llm")) return;
+  learning.add(chat);
+  const code = await bridge
+    .ask("language", {
+      codes: Object.keys(languages[s.asr] || {}),
+      rows: chat.rows
+        .filter((row) => row.text)
+        .slice(-10)
+        .map(({ role, text }) => ({ role, text: text.slice(0, 600) })),
+    })
+    .catch(() => undefined);
+  learning.delete(chat);
+  if (!code || chat.language || !book.chats.includes(chat)) return;
+  chat.heard = { code, lines };
+  save(chat);
+  if (chat !== current) return;
+  language.draw();
+  audio.speak(spoken(chat, s.asr));
+}
 $("camera").onclick = () => share(false);
 $("shareScreen").onclick = () => share(true);
 $("startSharing").onclick = startSharing;
@@ -1059,6 +1116,15 @@ bridge.on((kind, v) => {
     switchMode("text");
   }
   if (kind === "updater") showUpdate(v);
+  if (kind === "reach") receiveReach(v);
+  if (kind === "openCharacter") {
+    const chat = book.chats.find((chat) => chat.character === v);
+    if (chat && !s.incognito) {
+      if ($("prefs").open) prefs.close();
+      if (chat === current) markRead();
+      else selectChat(chat);
+    }
+  }
   if (kind === "bond") {
     state.bonds[v.id] = v.bond;
     showBond();
@@ -1070,8 +1136,6 @@ bridge.on((kind, v) => {
     audio.receive(v);
   }
   if (kind === "question") {
-    c.clearWait();
-    if (audio.out?.row?.waiting) audio.stopOutput();
     showQuestion(v);
   }
   if (kind === "closeQuestion" && $("agentPrompt").dataset.token === v)
@@ -1098,14 +1162,14 @@ bridge.on((kind, v) => {
     if (v.kind === "toolComplete") {
       if (state.smoke && smokeStage === "typed") {
         if (
-          !log.querySelector(".acknowledgment") ||
+          c.rows.at(-1)?.text.trim() !== "Để mình mở nhạc nha." ||
           !log.querySelector(".activity.live") ||
           !log.querySelector(".replying:last-child .stop") ||
-          !audio.out?.row?.waiting
+          !audio.out
         )
-          throw Error("Missing acknowledgment for a slow tool");
+          throw Error("Missing lead-in before a tool");
         log.querySelector(".activity.live summary").click();
-        console.log("Chat and speech acknowledgment OK");
+        console.log("Lead-in before a tool OK");
       }
       toolName = "";
       save();
@@ -1137,7 +1201,6 @@ bridge.on((kind, v) => {
       visual = false;
       if (v.kind === "auth") {
         audio.stopOutput();
-        if (c.rows.at(-1)?.acknowledgment) c.rows.pop();
         const q = c.rows.at(-1);
         if (
           q?.role === "user" &&
@@ -1160,16 +1223,17 @@ bridge.on((kind, v) => {
         audio.stopOutput();
       save();
       render(follow);
+      // A chat that began empty now shows which language they speak.
+      if (mode === "talk" && !state.smoke) setTimeout(learnLanguage, 300);
       if (state.smoke) {
         if (
           smokeStage === "typed" &&
-          (!log.querySelector(".acknowledgment") ||
-            c.rows.filter(
-              (row) => row.turn === previous.turn && row.role === "assistant",
-            ).length !== 2 ||
+          (c.rows.filter(
+            (row) => row.turn === previous.turn && row.role === "assistant",
+          ).length !== 2 ||
             !log.querySelector(".activity[open]:not(.live) li"))
         )
-          throw Error("Missing saved acknowledgment or action history");
+          throw Error("Missing saved lead-in or action history");
         if (c.rows.at(-1)?.text !== "Offline replay complete.")
           throw Error("Stream failed");
         if (smokeStage === "nod") {
@@ -1182,11 +1246,7 @@ bridge.on((kind, v) => {
           smokeStage = "showing";
           $("speaker").click();
         } else {
-          if (
-            !audio.out?.finished ||
-            audio.out.report ||
-            audio.out.row?.waiting
-          )
+          if (!audio.out?.finished || audio.out.report)
             throw Error(
               "Visible avatar did not speak " +
                 JSON.stringify({
@@ -1245,15 +1305,16 @@ if (state.smoke) {
   c.accept({ id: turn, seq: 2, kind: "done" });
   input.value = "Bữa nay mình đi đâu chơi?";
   settings("other");
-  $("character").value = "mizune";
+  $("character").value = "kinako";
   await saveKeys();
-  if (current.character !== "zera") throw Error("Default changed current chat");
+  if (current.character !== "mizune")
+    throw Error("Default changed current chat");
   $("newChat").click();
   const pick = (id) =>
     [...$("createChat").querySelectorAll(".choice")]
       .find((option) => option.value === id)
       .click();
-  if (!$("createChat").open || document.activeElement.value !== "mizune")
+  if (!$("createChat").open || document.activeElement.value !== "kinako")
     throw Error("New chat default selection");
   await bridge.ask("preview", "choose");
   // A long list scrolls inside the dialog, down to a small window.
@@ -1291,13 +1352,13 @@ if (state.smoke) {
   if (current !== first || !input.value || book.chats.length !== 1)
     throw Error("Cancel new chat");
   $("newChat").click();
-  pick("mizune");
+  pick("kinako");
   const second = current;
   if (
     first === second ||
     c.rows.length ||
     input.value ||
-    current.character !== "mizune"
+    current.character !== "kinako"
   )
     throw Error("New chat defaults");
   document.querySelector(".openChat[aria-current] + .chatMore").click();
@@ -1305,14 +1366,14 @@ if (state.smoke) {
   $("editChat").requestSubmit();
   if (second.title !== "Weekend plans") throw Error("Rename chat");
   if (
-    $("chatCharacter").textContent !== "Mizune" ||
+    $("chatCharacter").textContent !== "Kinako" ||
     $("chatCharacter").matches("select,button")
   )
     throw Error("Read-only chat character");
   const records = state.bonds;
   state.bonds = {
     ...records,
-    mizune: {
+    kinako: {
       score: 46,
       memories: [
         { about: "name", text: "Linh" },
@@ -1327,18 +1388,98 @@ if (state.smoke) {
     $("bondScore").textContent !== "46" ||
     $("bondHearts").querySelectorAll(".now").length !== 1 ||
     $("bondLevel").textContent !== "Friend" ||
-    $("bondList").childElementCount !== 2 ||
+    $("memoryList").childElementCount !== 2 ||
     !$("bondCard").matches(":popover-open")
   )
     throw Error("Relationship card");
+  const tint = (element) =>
+    getComputedStyle(element).getPropertyValue("--tint").trim();
+  if (
+    tint($("workspace")) !== "#ffd166" ||
+    tint($("sidebar")) !== "#ffd166" ||
+    tint($("prefs")) !== "#f8d3a8"
+  )
+    throw Error("Character color outside the chat");
+  state.bonds.kinako.upset = {
+    emotion: "angry",
+    text: "laughed at my drawing in front of everyone",
+    at: Date.now(),
+  };
+  showBond();
+  if ($("bondUpset").hidden || upsetNow()?.emotion !== "angry")
+    throw Error("Upset character");
+  await bridge.ask("preview", "bond-upset");
+  delete state.bonds.kinako.upset;
+  showBond();
+  if (!$("bondUpset").hidden || upsetNow()) throw Error("Forgiven character");
+  // A full memory scrolls inside its dialog, and the rest stays in reach.
+  const { memories } = state.bonds.kinako;
+  state.bonds.kinako.memories = [
+    ...memories,
+    ...Array.from({ length: 38 }, (_, i) => ({
+      about: "topic " + (i + 1),
+      text: "Something they talked about on a rainy evening. ".repeat(
+        (i % 3) + 1,
+      ),
+    })),
+  ];
+  showBond();
+  $("openMemories").click();
+  await bridge.ask("preview", "memories");
+  const shelf = $("memories").getBoundingClientRect(),
+    kept = $("memoryList");
+  if (
+    !$("memories").open ||
+    $("bondCard").matches(":popover-open") ||
+    kept.childElementCount !== 40 ||
+    shelf.bottom > innerHeight ||
+    $("bondReset").getBoundingClientRect().bottom > shelf.bottom ||
+    kept.scrollHeight <= kept.clientHeight ||
+    kept.scrollWidth > kept.clientWidth ||
+    !kept.firstElementChild.textContent.includes("Linh")
+  )
+    throw Error("Full memory dialog");
+  enterKey($("memorySearch"), "nurse");
+  if (kept.childElementCount !== 1) throw Error("Search memories");
+  enterKey($("memorySearch"), "nothing like this");
+  if (!$("memoryEmpty").textContent.includes("match"))
+    throw Error("No matching memories");
   document.documentElement.style.colorScheme = "dark";
-  state.bonds.mizune.score = 28;
+  enterKey($("memorySearch"), "");
+  await bridge.ask("preview", "memories-dark");
+  $("closeMemories").click();
+  $("bond").click();
+  state.bonds.kinako.memories = memories;
+  document.documentElement.style.colorScheme = "dark";
+  state.bonds.kinako.score = 28;
   showBond();
   await bridge.ask("preview", "bond-dark");
   document.documentElement.style.colorScheme = "";
   $("bondCard").hidePopover();
   state.bonds = records;
   showBond();
+  receiveReach({
+    character: "ryo",
+    text: "Made too much coffee again. How's your day?",
+    at: Date.now(),
+    seen: false,
+  });
+  const visitor = book.chats.find((chat) => chat.character === "ryo");
+  if (
+    current === visitor ||
+    document.querySelectorAll(".chatRow.unread").length !== 1
+  )
+    throw Error("Unread message");
+  await bridge.ask("preview", "unread");
+  selectChat(visitor);
+  if (
+    document.querySelector(".unread") ||
+    !log.textContent.includes("coffee") ||
+    log.querySelector('[title="Try again"]')
+  )
+    throw Error("Opened message");
+  removeChat(visitor);
+  selectChat(second);
   enterKey($("chatSearch"), "miền Tây");
   if ($("chatList").childElementCount !== 1) throw Error("Search chats");
   document.querySelector(".openChat").click();
@@ -1346,7 +1487,7 @@ if (state.smoke) {
   if (
     current !== first ||
     input.value !== "Bữa nay mình đi đâu chơi?" ||
-    c.rows.at(-1).character !== "zera"
+    c.rows.at(-1).character !== "mizune"
   )
     throw Error("Switch chat");
   if (
@@ -1415,7 +1556,7 @@ if (state.smoke) {
   if (name() !== "Nova" || $("chatCharacter").textContent !== "Nova")
     throw Error("Custom character selection");
   settings("keys");
-  enterKey($("key-Deepgram"), "test-key");
+  enterKey($("key-ElevenLabs"), "test-key");
   document.querySelector('[data-tab="characters"]').click();
   $("characterList").lastElementChild.click();
   if (
@@ -1425,29 +1566,41 @@ if (state.smoke) {
   )
     throw Error("Profile persistence");
   $("profileVoice").click();
-  voiceService("Deepgram").click();
+  if (voiceService("Deepgram")) throw Error("Deepgram only listens");
+  voiceService("ElevenLabs").click();
+  for (let i = 0; i < 50 && $("reloadVoices").hidden; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  if (!$("voiceStatus").textContent.includes("Voices (read)"))
+    throw Error("Voice list problem: " + $("voiceStatus").textContent);
+  await bridge.ask("preview", "voice-problem");
+  $("reloadVoices").click();
+  for (let i = 0; i < 50 && !$("voiceList").childElementCount; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
   const lastVoice = $("voiceList").lastElementChild;
   lastVoice.querySelector(".voicePreview").click();
-  if (audio.out?.config.provider !== "Deepgram")
+  if (audio.out?.config.provider !== "ElevenLabs")
     throw Error("Character voice preview");
   lastVoice.querySelector(".voiceChoice").click();
   if (audio.out) throw Error("Selection left preview playing");
   if (
     $("voiceName").textContent !== "Zeus" ||
-    $("voiceService").textContent !== "Deepgram"
+    $("voiceService").textContent !== "ElevenLabs"
   )
     throw Error("Voice card");
   $("playVoice").click();
-  if (audio.out?.config.provider !== "Deepgram") throw Error("Card preview");
+  if (audio.out?.config.provider !== "ElevenLabs") throw Error("Card preview");
   $("playVoice").click();
   if (audio.out) throw Error("Card preview stop");
   const notes = $("profileKnowledge"),
     folded = notes.offsetHeight;
   enterKey(notes, "The library opens at noon.\n".repeat(30));
+  // Without focus of its own, the window holds back these events.
   notes.focus();
+  if (!document.hasFocus()) notes.dispatchEvent(new Event("focus"));
   if (notes.offsetHeight < 700 || notes.scrollHeight > notes.clientHeight + 1)
     throw Error("Notes did not open while editing");
   $("profileName").focus();
+  if (!document.hasFocus()) notes.dispatchEvent(new Event("blur"));
   if (notes.offsetHeight > 200 || !notes.classList.contains("more"))
     throw Error("Notes did not fold after editing");
   await bridge.ask("preview", "character-voice");
@@ -1467,7 +1620,7 @@ if (state.smoke) {
   prefs.close();
   if (
     name() !== "Nova 2" ||
-    speechSettings().tts !== "Deepgram" ||
+    speechSettings().tts !== "ElevenLabs" ||
     !prefs.ready("tts")
   )
     throw Error("Character edit");
@@ -1475,7 +1628,7 @@ if (state.smoke) {
   if (current !== original || speechSettings().tts !== "Gemini")
     throw Error("Character isolation");
   settings("keys");
-  enterKey($("key-Deepgram"), "");
+  enterKey($("key-ElevenLabs"), "");
   await saveKeys();
   console.log(
     "OAC import, custom chat, profile editing and voice isolation OK",
@@ -1524,6 +1677,8 @@ if (state.smoke) {
   await checkTheme(false);
   document.querySelector('[data-tab="other"]').click();
   if ($("theme").value !== "light") throw Error("Theme selection mismatch");
+  if ($("reach").value !== "few" || $("quiet").value !== "23-8")
+    throw Error("Writing first defaults");
   await bridge.ask("preview", "light");
   $("theme").value = "dark";
   $("theme").dispatchEvent(new Event("change"));
@@ -1582,10 +1737,10 @@ if (state.smoke) {
   enterKey($("languageSearch"), "tieng viet");
   if ($("languageList").childElementCount !== 1) throw Error("Language search");
   option("vi").click();
-  await new Promise((resolve) => setTimeout(resolve, 80));
   if (
     $("languages").open ||
-    s.language !== "vi" ||
+    current.language !== "vi" ||
+    audio.ui.settings().language !== "vi" ||
     $("languageName").textContent !== "Tiếng Việt"
   )
     throw Error("Language choice");
@@ -1594,8 +1749,23 @@ if (state.smoke) {
   if (option("vi").ariaPressed !== "true") throw Error("Language selection");
   for (const img of $("languageList").querySelectorAll("img"))
     await img.decode();
+  const ready = prefs.ready;
+  prefs.ready = () => true;
+  current.rows.push({ role: "user", text: "Chào em", at: Date.now() });
   option("auto").click();
   await new Promise((resolve) => setTimeout(resolve, 80));
+  current.rows.pop();
+  prefs.ready = ready;
+  if (
+    current.language ||
+    current.heard?.code !== "vi" ||
+    $("languageName").textContent !== "Auto: Tiếng Việt" ||
+    spoken(chats.newChat("yumi"), s.asr) !== "auto"
+  )
+    throw Error("Language from the chat");
+  await bridge.ask("preview", "talk-auto");
+  delete current.heard;
+  language.draw();
   $("text").click();
   await checkLayout("input");
   await checkLayout("full");

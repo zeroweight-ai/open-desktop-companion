@@ -6,6 +6,8 @@ import {
   keyPages,
   providers,
   voiceDefaults,
+  firstModel,
+  quickModels,
 } from "./providers.mjs";
 const $ = (id) => document.getElementById(id);
 const names = {
@@ -208,10 +210,18 @@ export function setup({ state, current, apply, audio, speechSettings }) {
       : "Use your ChatGPT plan. Sign-in opens in your browser.";
     $("modelLabel").hidden = !(account && saved && p === "OpenAI");
     $("model").replaceChildren(
-      ...state.connections.models.map((m) => new Option(m.name, m.slug)),
+      ...state.connections.models.map(
+        (m) =>
+          new Option(
+            m.name + (quickModels.includes(m.slug) ? " (fast replies)" : ""),
+            m.slug,
+          ),
+      ),
     );
-    if (state.connections.models.some((m) => m.slug === edit.model))
-      $("model").value = edit.model;
+    const { models } = state.connections;
+    $("model").value = models.some((m) => m.slug === edit.model)
+      ? edit.model
+      : firstModel(models);
     if (!$("modelLabel").hidden) edit.model = $("model").value;
     $("method").hidden = !supports;
     $("keyLabel").firstChild.textContent =
@@ -242,6 +252,9 @@ export function setup({ state, current, apply, audio, speechSettings }) {
     $("theme").value = edit.theme ?? "light";
     editor.open(edit);
     $("expression").value = edit.expression;
+    $("reach").value = edit.reach ?? "few";
+    $("quiet").value = edit.quiet ?? "23-8";
+    showQuiet();
     for (const k of ["patient", "incognito", "hermes"])
       $(k).checked = !!edit[k];
     window.zw.send("preferences", true);
@@ -249,6 +262,8 @@ export function setup({ state, current, apply, audio, speechSettings }) {
     draw();
     $("tabs").querySelector('[aria-pressed="true"]').focus();
   }
+  const showQuiet = () => ($("quietRow").hidden = $("reach").value === "off");
+  $("reach").onchange = showQuiet;
   $("theme").onchange = () => window.zw.send("previewTheme", $("theme").value);
   $("model").onchange = (e) => (edit.model = e.target.value);
   for (const b of $("tabs").children)
@@ -361,6 +376,8 @@ export function setup({ state, current, apply, audio, speechSettings }) {
     edit.theme = $("theme").value;
     edit.character = $("character").value;
     edit.expression = $("expression").value;
+    edit.reach = $("reach").value;
+    edit.quiet = $("quiet").value;
     for (const k of ["patient", "incognito", "hermes"]) edit[k] = $(k).checked;
     for (const [p, voice] of Object.entries(voiceDefaults))
       edit.voices[p] ||= voice;

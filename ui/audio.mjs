@@ -47,9 +47,6 @@ export class AudioSession {
   split = new WeakMap();
   reply(row, final = false) {
     if (!row.text || this.out?.report) return;
-    // Never let a slow acknowledgment delay the actual reply.
-    if (this.out?.row?.waiting && !row.waiting && !this.out.started)
-      this.stopOutput();
     const queued = this.queue.find((item) => item.row === row);
     if (queued) {
       queued.final = final;
@@ -152,11 +149,6 @@ export class AudioSession {
     }
   }
   failOutput(message) {
-    if (this.out?.row?.waiting) {
-      // A failed courtesy message must not discard an answer already queued.
-      this.stopOutput("done");
-      return;
-    }
     const test = this.out?.report;
     this.stopOutput("error", message);
     if (!test) {
@@ -166,7 +158,7 @@ export class AudioSession {
   }
   testVoice(options, report) {
     this.begin(options, report);
-    this.feed("Hi! This is how I sound in ZeroWeight.", true);
+    this.feed("Hi! This is how I sound in ZeroWeight AI.", true);
   }
   begin(options, report) {
     if (this.out) this.stopOutput();
@@ -222,7 +214,7 @@ export class AudioSession {
       // Tie gestures to scheduled output, independent of the loudness gate.
       if (time >= a.start && !a.playing) {
         a.playing = true;
-        const cue = a.cue || (!a.row?.waiting && guessCue(a.row?.text));
+        const cue = a.cue || guessCue(a.row?.text);
         if (cue) this.ui.react?.(cue);
       }
       if (a.playing) this.playInlineCues(a, time - a.start);
@@ -436,11 +428,33 @@ export class AudioSession {
       if (a === this.mic) {
         this.closeMic();
         this.ui.notice(
-          "ZeroWeight can’t use your microphone. Allow it, then tap to talk again.",
+          "ZeroWeight AI can’t use your microphone. Allow it, then tap to talk again.",
           "microphone",
         );
       }
     }
+  }
+  // Listens for another language from now on. Words already being said finish
+  // with the old one.
+  speak(language) {
+    const a = this.mic;
+    if (!a || a.released || a.config.language === language) return;
+    a.config.language = language;
+    this.reopen(a);
+  }
+  reopen(a) {
+    a.stale = false;
+    // Without an open lane, the next one picks up the change by itself.
+    if (!a.node || !a.id || a.config.provider === "OpenRouter") return;
+    if (a.speaking || a.t.text) return void (a.stale = true);
+    radio(a, "close");
+    clearTimeout(a.idleTimer);
+    clearTimeout(a.timer);
+    a.id = crypto.randomUUID();
+    a.t = new Transcript();
+    this.ui.micState?.("connecting");
+    this.watchIdle(a);
+    radio(a, "open");
   }
   watchIdle(a) {
     a.activity = performance.now();
@@ -590,7 +604,11 @@ export class AudioSession {
     const lastVoice = a.last;
     a.t.clear();
     if (a.released) this.closeMic(false);
-    else a.last = 0;
+    else {
+      a.last = 0;
+      a.speaking = false;
+      if (a.stale) this.reopen(a);
+    }
     this.ui.live("");
     this.duck(false);
     this.ui.submit(text, "voice", false, lastVoice);

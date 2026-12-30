@@ -18,7 +18,7 @@ test("Claude connects with an API key only", async (t) => {
       id: 1,
       provider: "Claude",
       method: "account",
-      character: "Zera",
+      character: "Kinako",
       history: [{ role: "user", text: "Hello" }],
       source: "text",
       hermes: true,

@@ -32,6 +32,8 @@ const motion = new MotionWorker((msg) => {
 });
 const chats = require("./chats.cjs");
 const bonds = require("./bonds.cjs");
+const reach = require("./reach.cjs");
+const companion = require("./companion.cjs");
 const updater = require("./updater.cjs");
 const smoke = process.argv.includes("--smoke");
 if (smoke)
@@ -59,9 +61,14 @@ if (!smoke && fs.existsSync(file)) {
     fs.renameSync(file, file + ".damaged-" + Date.now());
   }
 }
-state.settings.characters = require("./legacy.cjs").refresh(
+const legacy = require("./legacy.cjs");
+legacy.retire(state);
+state.settings.characters = legacy.refresh(
   profiles.upgrade(state.settings.characters),
 );
+legacy.wake(state);
+legacy.quiet(state);
+let voicesAsked = 0; // counted in the smoke test only
 // One record per character, so nothing is shared between them.
 state.bonds ??= {};
 function bondOf(id) {
@@ -74,6 +81,8 @@ function bondChanged(id) {
 }
 state.settings.hermes ??= true;
 delete state.settings.acknowledge;
+// Each chat now has its own spoken language.
+delete state.settings.language;
 for (const [role, fallback] of Object.entries({
   llm: "OpenAI",
   tts: "Gemini",
@@ -160,6 +169,8 @@ function persist() {
 function send(...args) {
   if (panel && !panel.isDestroyed()) panel.webContents.send("update", ...args);
 }
+// A page that has just loaded needs the current mood, but no old gesture.
+let lastPose;
 function pose(...args) {
   if (!avatar?.isDestroyed()) avatar.webContents.send("update", ...args);
 }
@@ -210,7 +221,17 @@ const options = {
 };
 // The renderer sends the animated mesh envelope in units of model height.
 // Use the display as a scale reference, leaving space for the floating input.
-let avatarExtent = { width: 1, height: 1 };
+// Her window goes on below the art, leaving room for the name plate to hang
+// there. avatar.html uses the same height. Everything else measures the art.
+const plateRoom = 34;
+function artBounds() {
+  const b = avatar.getBounds();
+  return { ...b, height: b.height - plateRoom };
+}
+function moveArt(bounds) {
+  avatar.setBounds({ ...bounds, height: bounds.height + plateRoom });
+}
+let avatarExtent = { width: 1, height: 1, side: 0 };
 function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
   const d = display.workArea;
   const reserve =
@@ -236,8 +257,11 @@ function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
   const height = Math.round(avatarExtent.height * scale);
   const right = d.x + d.width - width,
     bottom = d.y + available - height;
+  // The empty room at her sides may leave the screen, so she can be dragged
+  // right up to the edge. The floating input shares her width and must stay.
+  const hang = layout === "input" ? 0 : Math.round(avatarExtent.side * scale);
   return {
-    x: Math.max(d.x, Math.min(right, position?.x ?? right)),
+    x: Math.max(d.x - hang, Math.min(right + hang, position?.x ?? right)),
     y: Math.max(d.y, Math.min(bottom, position?.y ?? bottom)),
     width,
     height,
@@ -253,11 +277,12 @@ function place(
     state.positions[display.id],
     inputHeight,
   );
-  // The art ends at the waist, so near the bottom of the screen let the
-  // character stand on the edge instead of floating just above it.
+  // She stays wherever she is put. Only when there is no room for the name
+  // plate below her does she stand on the bottom edge.
   const floor = avatarBounds(display, null, inputHeight).y;
-  if (floor - bounds.y < 180) bounds.y = floor;
-  avatar.setBounds(bounds);
+  if (floor - bounds.y < plateRoom) bounds.y = floor;
+  moveArt(bounds);
+  followAvatar();
   if (layout === "input")
     quick.setBounds({
       x: bounds.x,
@@ -265,6 +290,67 @@ function place(
       width: bounds.width,
       height: inputHeight ?? quick.getSize()[1],
     });
+}
+// Lifted off the bottom of the screen, she stands behind a plate with her name.
+// The floating input already covers that edge.
+let plate;
+function showPlate() {
+  const { y, height } = artBounds(),
+    { workArea } = screen.getDisplayMatching(artBounds());
+  const lifted =
+    !quick.isVisible() &&
+    y + height + plateRoom <= workArea.y + workArea.height;
+  const next = lifted ? state.settings.characters[character]?.name : null;
+  if (next === plate) return;
+  plate = next;
+  pose("plate", next);
+}
+// A message bubble sits beside the companion, on the side with more room.
+let bubble;
+function placeBubble() {
+  if (!bubble?.height) return;
+  const a = artBounds(),
+    { workArea: d } = screen.getDisplayMatching(a),
+    width = 330,
+    // Reach over the empty room at her side, toward her shoulder.
+    inset = Math.round(a.width * 0.12),
+    flip = a.x + inset - width < d.x;
+  bubble.window.setBounds({
+    x: flip ? a.x + a.width - inset : a.x + inset - width,
+    y: Math.max(d.y, a.y + Math.round(a.height * 0.45) - bubble.height),
+    width,
+    height: bubble.height,
+  });
+  bubble.window.webContents.send("update", "side", {
+    flip,
+    tail: bubble.character === character,
+  });
+}
+function closeBubble() {
+  bubble?.window.destroy();
+  bubble = null;
+}
+function showBubble(message) {
+  closeBubble();
+  const window = new BrowserWindow({
+    ...options,
+    width: 330,
+    height: 10,
+    show: false,
+    transparent: true,
+    frame: false,
+    focusable: false,
+    hasShadow: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+  });
+  bubble = { ...message, window };
+  window.loadFile("dist/ui/bubble.html");
+}
+function followAvatar() {
+  showPlate();
+  placeBubble();
 }
 let layout = "full",
   settingsLayout;
@@ -274,11 +360,11 @@ function arrange(next = layout) {
     panel.setFullScreen(false);
     return;
   }
-  const display = screen.getDisplayMatching(avatar.getBounds());
+  const display = screen.getDisplayMatching(artBounds());
   const wasQuick = quick.isVisible();
   layout = next;
   place(display);
-  const a = avatar.getBounds();
+  const a = artBounds();
   const d = display.workArea;
   const compact = next === "input";
   const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
@@ -321,11 +407,79 @@ function open(settings = false) {
 let loadedCharacter;
 function load() {
   loadedCharacter = character;
+  plate = undefined;
   avatar.setIgnoreMouseEvents(true, { forward: true });
   avatar.loadFile("dist/ui/avatar.html", {
     search: character + (smoke ? "&test" : ""),
   });
 }
+// A character wrote first. The panel adds it to their chat, and a bubble tells
+// the user when that chat isn't in front of them.
+function deliver(id, text) {
+  const profile = state.settings.characters[id];
+  if (!profile) return false;
+  const chat = state.chats.find((chat) => chat.character === id);
+  const seen =
+    panel.isVisible() && panel.isFocused() && chat?.id === state.activeChat;
+  send("reach", { character: id, chat: chat?.id, text, at: Date.now(), seen });
+  if (!seen && avatar.isVisible())
+    showBubble({
+      character: id,
+      name: profile.name,
+      portrait: profiles.portrait(id, profile),
+      text,
+    });
+  return true;
+}
+const service = () => ({
+  provider: state.settings.llm || "OpenAI",
+  method: state.settings.methods?.llm,
+  model: state.settings.model,
+});
+const reaches = (id) =>
+  (state.settings.reach ?? "few") !== "off" &&
+  profiles.reach(id, state.settings.characters[id]) !== "never";
+const outreach = reach.manager({
+  state: () => state,
+  stamp: companion.stamp,
+  save: persist,
+  deliver,
+  // At the computer, and not in the middle of anything with a character.
+  present: () =>
+    !handsFree &&
+    !question &&
+    !drag &&
+    !settingsLayout &&
+    !agent.busy() &&
+    (avatar.isVisible() || panel.isVisible()) &&
+    powerMonitor.getSystemIdleState(120) === "active",
+  ask: async (messages) =>
+    (await agent.quietly(service(), messages, key)) || "",
+  write: (id, why) =>
+    agent.reachOut(
+      {
+        ...service(),
+        characterId: id,
+        profile: state.settings.characters[id],
+        history: (state.chats.find((chat) => chat.character === id)?.rows || [])
+          .filter((row) => row.text && !row.acknowledgment)
+          .slice(-12)
+          .map(({ role, text, at, reach }) => ({
+            role,
+            text: text.slice(0, 1500),
+            at,
+            reach,
+          })),
+        companions: {
+          characters: state.settings.characters,
+          bond: bondOf,
+          reaches,
+        },
+      },
+      why,
+      key,
+    ),
+});
 let handsFree = false;
 const micLabels = {
   connecting: "Connecting to speech recognition",
@@ -336,7 +490,7 @@ const micLabels = {
 function showMic(state) {
   const label = micLabels[state];
   pose("micState", label ? { state, label } : null);
-  tray?.setToolTip(label ? "ZeroWeight · " + label : "ZeroWeight");
+  tray?.setToolTip(label ? "ZeroWeight AI · " + label : "ZeroWeight AI");
 }
 function setHandsFree(enabled) {
   if (handsFree === enabled) return;
@@ -400,7 +554,7 @@ function menu() {
           },
         ]
       : []),
-    { label: "Quit ZeroWeight", click: () => app.quit() },
+    { label: "Quit ZeroWeight AI", click: () => app.quit() },
   ]);
 }
 const macPane =
@@ -424,7 +578,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
   if (sender !== panel.webContents) return;
   if (smoke && kind === "checkBounds") {
     const b = (v === "input" ? quick : panel).getBounds(),
-      a = avatar.getBounds();
+      a = artBounds();
     const d = screen.getDisplayMatching(a).workArea;
     console.log("Layout", v, b, d);
     if (v === "input") {
@@ -453,7 +607,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
             (expected !== 170 || field.scrollHeight > field.clientHeight);
         })()`);
         const field = quick.getBounds(),
-          anchor = avatar.getBounds();
+          anchor = artBounds();
         if (
           !fitsDraft ||
           field.y !== anchor.y + anchor.height ||
@@ -497,6 +651,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
         !state.settings.voices?.Cartesia)
     )
       state.settings.tts = "Gemini";
+    if (legacy.quicken(state, status.models)) persist();
     return {
       ...state,
       layout,
@@ -506,8 +661,21 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       update: updates.state(),
     };
   }
-  if (kind === "voices" && !smoke)
-    return require("./voices.cjs")(v, key).catch(() => null);
+  if (kind === "voices" && smoke)
+    // The first try is refused, so the message and Try again get checked.
+    return v.provider === "ElevenLabs" && voicesAsked++
+      ? { items: [{ id: "smoke-voice", name: "Zeus" }] }
+      : { problem: "access" };
+  if (kind === "voices")
+    return require("./voices.cjs")(v, key).catch((error) =>
+      v.clone ? null : { problem: error.message },
+    );
+  if (kind === "language") {
+    if (smoke) return "vi";
+    return agent
+      .language(service(), v.rows, v.codes, key)
+      .catch(() => undefined);
+  }
   if (kind === "transcribe" && !smoke)
     return require("./transcribe.cjs")(v, state.settings.asr, key);
   if (kind === "connection")
@@ -544,6 +712,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
     }
     files.commit();
     pose("idle", profiles.idle(character, v.settings.characters[character]));
+    followAvatar();
     if (
       previous.characters[character]?.avatar !==
         state.settings.characters[character]?.avatar &&
@@ -572,7 +741,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
 ipcMain.on("event", ({ sender }, kind, v) => {
   if (sender === quick.webContents && quick.isVisible()) {
     if (kind === "quickHeight" && Number.isInteger(v) && v >= 50 && v <= 170) {
-      const display = screen.getDisplayMatching(avatar.getBounds());
+      const display = screen.getDisplayMatching(artBounds());
       place(display, v);
     }
     if (kind === "dismiss") hideChat();
@@ -584,6 +753,24 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       send(kind, v);
     return;
   }
+  if (bubble && sender === bubble.window.webContents) {
+    if (kind === "bubbleReady") {
+      const { window, height, ...message } = bubble;
+      sender.send("update", "message", message);
+    }
+    if (kind === "bubbleSize" && Number.isInteger(v) && v > 20 && v < 400) {
+      bubble.height = v + 12;
+      placeBubble();
+      bubble.window.showInactive();
+    }
+    if (kind === "bubbleOpen") {
+      send("openCharacter", bubble.character);
+      closeBubble();
+      open();
+    }
+    if (kind === "bubbleClose") closeBubble();
+    return;
+  }
   if (sender === avatar.webContents) {
     if (smoke && kind === "clipped") {
       console.error("Clipped avatar", v);
@@ -592,19 +779,21 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     if (
       kind === "avatarSize" &&
       v?.name === loadedCharacter &&
-      [v.width, v.height].every((n) => Number.isFinite(n) && n > 0 && n < 10)
+      [v.width, v.height, v.side].every(
+        (n) => Number.isFinite(n) && n > 0 && n < 10,
+      )
     ) {
       avatarExtent = v;
-      if (!drag) place(screen.getDisplayMatching(avatar.getBounds()));
-      if (smoke)
-        console.log("Avatar fitted", loadedCharacter, avatar.getBounds());
+      if (lastPose) pose("pose", { ...lastPose, cue: null });
+      if (!drag) place(screen.getDisplayMatching(artBounds()));
+      if (smoke) console.log("Avatar fitted", loadedCharacter, artBounds());
       return;
     }
     const p =
       kind === "down" || kind === "drag" ? screen.getCursorScreenPoint() : null;
     if (kind === "hit" && !drag)
       avatar.setIgnoreMouseEvents(!v, { forward: true });
-    if (kind === "down") drag = { p, a: avatar.getBounds() };
+    if (kind === "down") drag = { p, a: artBounds() };
     if (kind === "drag" && drag) {
       const dx = p.x - drag.p.x,
         dy = p.y - drag.p.y;
@@ -615,7 +804,8 @@ ipcMain.on("event", ({ sender }, kind, v) => {
           x: drag.a.x + dx,
           y: drag.a.y + dy,
         });
-        avatar.setBounds(bounds);
+        moveArt(bounds);
+        followAvatar();
         if (quick.isVisible())
           quick.setBounds({
             x: bounds.x,
@@ -627,7 +817,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     }
     if (kind === "up" && drag) {
       if (drag.moved) {
-        const a = avatar.getBounds(),
+        const a = artBounds(),
           d = screen.getDisplayMatching(a);
         state.positions[d.id] = { x: a.x, y: a.y };
         state.last = d.id;
@@ -641,7 +831,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     if (kind === "broken")
       send(
         "notice",
-        "Your companion couldn’t appear. Quit and reopen ZeroWeight.",
+        "Your companion couldn’t appear. Quit and reopen ZeroWeight AI.",
       );
     if (kind === "singleNod" && smoke) {
       console.log("Rendered nod and recovery from untagged Vietnamese request");
@@ -729,13 +919,21 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     else if (["full", "small", "input"].includes(v)) arrange(v);
   }
   if (kind === "motion" && avatar.isVisible()) motion.push(v);
-  if (kind === "pose") pose(kind, v);
+  if (kind === "pose") {
+    lastPose = v;
+    pose(kind, v);
+  }
   if (kind === "privateCharacter" && state.settings.incognito) showCharacter(v);
   if (kind === "chat" && !state.settings.incognito && chats.update(state, v)) {
     showCharacter(chats.activeChat(state).character);
     persist();
   }
-  if (kind === "agent" && (panel.isVisible() || quick.isVisible() || handsFree))
+  if (
+    kind === "agent" &&
+    (panel.isVisible() || quick.isVisible() || handsFree)
+  ) {
+    closeBubble();
+    reach.heard(state);
     agent.run(
       {
         ...v,
@@ -744,6 +942,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
         companions: {
           characters: state.settings.characters,
           bond: bondOf,
+          reaches,
           note(id, note) {
             const bond = bondOf(id);
             if (bond && bonds.note(bond, note)) bondChanged(id);
@@ -767,9 +966,14 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       smoke,
       promptAgent,
     );
+  }
   if (kind === "cancel") agent.stop();
   if (kind === "forget" && Object.hasOwn(state.bonds, v?.id)) {
     if (v.all) state.bonds[v.id] = bonds.create();
+    else if (Number.isFinite(v.plan))
+      state.bonds[v.id].plans = bonds
+        .upcoming(state.bonds[v.id])
+        .filter(({ at }) => at !== v.plan);
     else if (typeof v.about === "string")
       bonds.forget(state.bonds[v.id], v.about);
     bondChanged(v.id);
@@ -792,13 +996,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     const role = v.lane === "mic" ? "asr" : "tts";
     if (role === "tts" && v.kind === "open" && v.preview) {
       if (
-        ![
-          "Gemini",
-          "Cartesia",
-          "ElevenLabs",
-          "Deepgram",
-          "OpenRouter",
-        ].includes(v.provider)
+        !["Gemini", "Cartesia", "ElevenLabs", "OpenRouter"].includes(v.provider)
       )
         return;
       radio(v);
@@ -900,10 +1098,72 @@ async function finish() {
       throw Error("Microphone dot still visible");
     open();
     arrange("full");
-    const seat = avatar.getBounds(),
+    const seat = artBounds(),
       floor = panel.getBounds();
     if (seat.y + seat.height !== floor.y + floor.height)
       throw Error("Avatar floats above the bottom of the chat");
+    const edge = screen.getDisplayMatching(seat);
+    for (const x of [-1e5, 1e5]) {
+      const target = avatarBounds(edge, { x });
+      moveArt(target);
+      const area = edge.workArea,
+        now = artBounds();
+      if (
+        now.x !== target.x ||
+        (x < 0 ? now.x >= area.x : now.x + now.width <= area.x + area.width)
+      )
+        throw Error("Avatar cannot reach the screen edge");
+    }
+    const plateText = () =>
+      avatar.webContents.executeJavaScript(
+        "document.body.matches('.lifted') && document.querySelector('#plate').textContent",
+      );
+    const saved = state.positions[edge.id];
+    for (const [lift, kept] of [
+      [plateRoom - 4, 0],
+      [60, 60],
+      [240, 240],
+    ]) {
+      state.positions[edge.id] = { x: seat.x, y: seat.y - lift };
+      place(edge);
+      if (artBounds().y !== seat.y - kept)
+        throw Error("Avatar did not stay where it was put");
+    }
+    state.positions[edge.id] = saved;
+    followAvatar();
+    if ((await plateText()) !== state.settings.characters[character].name)
+      throw Error("Missing name plate");
+    quick.showInactive();
+    await new Promise((r) => setTimeout(r, 100));
+    if (await plateText()) throw Error("Name plate beside the floating input");
+    quick.hide();
+    moveArt(seat);
+    followAvatar();
+    await new Promise((r) => setTimeout(r, 100));
+    if (await plateText()) throw Error("Name plate at the screen edge");
+    panel.blur();
+    if (!deliver(character, "Mm... it's raining. Did you eat something warm?"))
+      throw Error("Message not delivered");
+    if (!bubble)
+      showBubble({
+        character,
+        name: "Test",
+        portrait: "mark.png",
+        text: "Mm... it's raining. Did you eat something warm yet?",
+      });
+    for (let i = 0; !bubble.window.isVisible(); i++) {
+      if (i > 100) throw Error("Message bubble missing");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const near = bubble.window.getBounds();
+    if (near.x + near.width > seat.x + seat.width || near.height < 60)
+      throw Error("Message bubble out of place");
+    if (!app.isPackaged) {
+      await new Promise((r) => setTimeout(r, 400));
+      const shot = await bubble.window.webContents.capturePage();
+      fs.writeFileSync(".build/bubble.png", shot.toPNG());
+    }
+    closeBubble();
     if (!app.isPackaged) {
       for (const [win, id] of [
         [avatar, "avatar"],
@@ -1058,12 +1318,41 @@ else
       fullscreenable: false,
     });
     quick.loadFile("dist/ui/quick.html");
+    for (const event of ["show", "hide"]) quick.on(event, followAvatar);
     quick.on("close", (event) => {
       if (!quitting) {
         event.preventDefault();
         hideChat();
       }
     });
+    // The internal name stays "ZeroWeight": saved data and encrypted keys
+    // depend on it. Menus show the full name.
+    if (process.platform === "darwin") {
+      const name = "ZeroWeight AI";
+      app.setAboutPanelOptions({ applicationName: name });
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          {
+            label: name,
+            submenu: [
+              { role: "about", label: "About " + name },
+              { type: "separator" },
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide", label: "Hide " + name },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit", label: "Quit " + name },
+            ],
+          },
+          { role: "fileMenu" },
+          { role: "editMenu" },
+          { role: "viewMenu" },
+          { role: "windowMenu" },
+        ]),
+      );
+    }
     panel = new BrowserWindow({
       ...options,
       width: 444,
@@ -1071,7 +1360,12 @@ else
       fullscreenable: true,
       minWidth: 360,
       minHeight: 470,
-      title: "ZeroWeight",
+      title: "ZeroWeight AI",
+      // The page colors the title bar on macOS.
+      ...(process.platform === "darwin" && {
+        titleBarStyle: "hidden",
+        trafficLightPosition: { x: 14, y: 11 },
+      }),
       icon: path.join(__dirname, "../dist/ui/app-icon.png"),
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#161413" : "#ffffff",
       autoHideMenuBar: true,
@@ -1121,7 +1415,7 @@ else
     );
     app.dock?.setIcon(logo);
     tray = new Tray(logo.resize({ width: 18, height: 18 }));
-    tray.setToolTip("ZeroWeight");
+    tray.setToolTip("ZeroWeight AI");
     tray.setContextMenu(menu());
     if (
       !smoke &&
@@ -1143,6 +1437,8 @@ else
       });
     for (const ev of ["suspend", "lock-screen", "user-did-resign-active"])
       powerMonitor.on(ev, sleep);
+    avatar.on("hide", closeBubble);
+    if (!smoke) setInterval(() => void outreach.tick(), 60000);
     if (app.isPackaged && !smoke) updates.start();
     if (smoke) setTimeout(() => app.exit(1), 50000);
   });

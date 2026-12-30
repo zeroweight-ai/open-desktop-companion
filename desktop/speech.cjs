@@ -37,22 +37,13 @@ function config({ lane, provider: p, manual, voice, language }, secret) {
       : {
           Cartesia:
             "wss://api.cartesia.ai/tts/websocket?cartesia_version=2026-08-14",
-          Deepgram:
-            dg +
-            "v1/speak?model=" +
-            encodeURIComponent(voice || "aura-2-thalia-en") +
-            "&encoding=linear16&sample_rate=24000",
           ElevenLabs:
             eleven +
             "text-to-speech/" +
             encodeURIComponent(voice) +
             "/multi-stream-input?model_id=eleven_flash_v2_5&output_format=pcm_24000&sync_alignment=true",
         }[p];
-  if (
-    !url ||
-    !secret ||
-    (lane === "out" && p !== "Deepgram" && !/^[\w-]{8,80}$/.test(voice || ""))
-  )
+  if (!url || !secret || (lane === "out" && !/^[\w-]{8,80}$/.test(voice || "")))
     throw Error();
   return { url, headers };
 }
@@ -77,8 +68,7 @@ function transcript(p, m) {
   }
 }
 function create(key, emit, Socket = WS) {
-  const active = {},
-    flush = [];
+  const active = {};
   function close(lane, cancel = true) {
     const a = active[lane];
     if (!a) return;
@@ -88,9 +78,7 @@ function create(key, emit, Socket = WS) {
       a.json(
         a.provider === "Cartesia"
           ? { context_id: a.context, cancel: true }
-          : a.provider === "Deepgram"
-            ? { type: "Clear" }
-            : { context_id: a.context, close_context: true },
+          : { context_id: a.context, close_context: true },
       );
     }
     a.ws?.close();
@@ -270,28 +258,11 @@ function create(key, emit, Socket = WS) {
           });
         if (p === "ElevenLabs")
           json({ context_id: context, text, flush: final });
-        if (p === "Deepgram") {
-          if (data) json({ type: "Speak", text });
-          while (flush.length && performance.now() - flush[0] > 60000)
-            flush.shift();
-          a.finished = final;
-          // Deepgram stays silent until told to flush, at most 20 times a
-          // minute. Voice sentences as they arrive, but keep some flushes for
-          // the replies after this one.
-          if (final || flush.length < 12) {
-            if (flush.length >= 20) return a.fail();
-            a.flushes = (a.flushes || 0) + 1;
-            flush.push(performance.now());
-            json({ type: "Flush" });
-          }
-        }
       };
-      ws.on("message", (bytes, binary) => {
+      ws.on("message", (bytes) => {
         if (!current()) return;
         timeout(lane === "mic" ? 45000 : 20000);
         try {
-          if (binary && lane === "out" && p === "Deepgram")
-            return send("pcm", new Uint8Array(bytes));
           const m = JSON.parse(bytes.toString());
           if (m.error || /error/i.test(m.type || m.message_type))
             return a.fail();
@@ -308,8 +279,7 @@ function create(key, emit, Socket = WS) {
           if (audio) send("pcm", new Uint8Array(Buffer.from(audio, "base64")));
           if (m.word_timestamps || m.alignment)
             send("alignment", { ...(m.word_timestamps || m.alignment), base });
-          if (m.type === "Flushed" && (--a.flushes > 0 || !a.finished)) return;
-          if (m.done || m.type === "Flushed" || m.is_final || m.isFinal) {
+          if (m.done || m.is_final || m.isFinal) {
             if (p === "ElevenLabs")
               json({ context_id: context, close_context: true });
             send("done");

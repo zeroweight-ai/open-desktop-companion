@@ -1,3 +1,4 @@
+import languages from "../desktop/languages.cjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -92,7 +93,7 @@ for (const provider of ["Deepgram", "ElevenLabs", "Gemini"]) {
       assert.equal(ws.readyState, 3);
     });
 }
-for (const provider of ["Cartesia", "ElevenLabs", "Deepgram"])
+for (const provider of ["Cartesia", "ElevenLabs"])
   test(
     provider + " streamed playback, cancellation and stale data",
     async () => {
@@ -106,23 +107,16 @@ for (const provider of ["Cartesia", "ElevenLabs", "Deepgram"])
       const end = ws.writes.at(-1);
       if (provider === "Cartesia") assert.equal(end.continue, false);
       if (provider === "ElevenLabs") assert.equal(end.flush, true);
-      if (provider === "Deepgram") assert.equal(end.type, "Flush");
       const play = (socket) =>
-        provider === "Deepgram"
-          ? socket.emit("message", Buffer.alloc(12), true)
-          : socket.receive(
-              provider === "Cartesia"
-                ? { type: "chunk", data: "AAAA" }
-                : { audio: "AAAA" },
-            );
+        socket.receive(
+          provider === "Cartesia"
+            ? { type: "chunk", data: "AAAA" }
+            : { audio: "AAAA" },
+        );
       play(ws);
       assert.equal(events.at(-1).event, "pcm");
       await route({ ...req, id: 2, kind: "open" });
-      assert.ok(
-        ws.writes.at(-1).cancel ||
-          ws.writes.at(-1).close_context ||
-          ws.writes.at(-1).type === "Clear",
-      );
+      assert.ok(ws.writes.at(-1).cancel || ws.writes.at(-1).close_context);
       play(ws);
       assert.equal(events.length, 2);
       sockets[1].emit("open");
@@ -133,6 +127,7 @@ for (const provider of ["Cartesia", "ElevenLabs", "Deepgram"])
       assert.equal(events.length, 5);
     },
   );
+const { spoken, unheard } = languages;
 test("missing credentials never open a socket", async () => {
   let error;
   await create(
@@ -267,6 +262,21 @@ test("Gemini rejects empty audio streams", async (t) => {
   );
 });
 
+test("a chat listens for its own language, and an empty one detects it", () => {
+  const rows = (n) => Array.from({ length: n }, () => ({ text: "Chào em" }));
+  assert.equal(spoken({ rows: [] }, "Gemini"), "auto");
+  assert.equal(unheard({ rows: [] }), 0, "nothing to go by yet");
+  assert.equal(unheard({ rows: rows(4) }), 4);
+  const heard = { rows: rows(7), heard: { code: "vi", lines: 4 } };
+  assert.equal(spoken(heard, "Gemini"), "vi");
+  assert.equal(unheard(heard), 0, "no request for every message");
+  assert.equal(unheard({ ...heard, rows: rows(8) }), 8);
+  const picked = { ...heard, rows: rows(40), language: "ja" };
+  assert.equal(spoken(picked, "Gemini"), "ja", "their choice wins");
+  assert.equal(unheard(picked), 0);
+  assert.equal(spoken({ ...picked, language: "lo" }, "Deepgram"), "vi");
+  assert.equal(spoken({ heard: { code: "auto" } }, "Gemini"), "auto");
+});
 test("transcription language reaches every service, and automatic sends none", async () => {
   const open = async (provider, language) => {
     const { sockets, route } = fixture();
@@ -293,31 +303,9 @@ test("transcription language reaches every service, and automatic sends none", a
   assert.ok(!(await open("Deepgram", "lo")).url.includes("language_hint"));
 });
 
-test("Deepgram voices each sentence at once and ends after the last one", async () => {
+test("Deepgram listens but never speaks", async () => {
   const { sockets, events, route } = fixture();
-  const req = { lane: "out", id: 1 };
-  await route({ ...req, provider: "Deepgram", kind: "open" });
-  const [ws] = sockets;
-  ws.emit("open");
-  const flushes = () => ws.writes.filter((m) => m.type === "Flush").length;
-  const done = () => events.some((e) => e.event === "done");
-  await route({ ...req, kind: "write", data: "One. " });
-  assert.equal(flushes(), 1);
-  ws.receive({ type: "Flushed" });
-  assert.equal(done(), false, "more text can still come");
-  await route({ ...req, kind: "write", data: "Two. " });
-  await route({ ...req, kind: "finish", data: "Three." });
-  assert.equal(flushes(), 3);
-  ws.receive({ type: "Flushed" });
-  assert.equal(done(), false, "the last sentence is still coming");
-  ws.receive({ type: "Flushed" });
-  assert.equal(done(), true);
-
-  await route({ ...req, id: 2, provider: "Deepgram", kind: "open" });
-  sockets[1].emit("open");
-  for (let i = 0; i < 30; i++)
-    await route({ ...req, id: 2, kind: "write", data: "More. " });
-  await route({ ...req, id: 2, kind: "finish", data: "End." });
-  assert.ok(!events.some((e) => e.event === "error"), "stays under the limit");
-  assert.equal(sockets[1].writes.at(-1).type, "Flush");
+  await route({ lane: "out", id: 1, provider: "Deepgram", kind: "open" });
+  assert.equal(sockets.length, 0);
+  assert.equal(events.at(-1).event, "error");
 });

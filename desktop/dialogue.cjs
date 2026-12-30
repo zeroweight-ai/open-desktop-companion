@@ -10,6 +10,7 @@ const emotions = [
   "playful",
   "shy",
   "annoyed",
+  "angry",
 ];
 const actions = [
   "none",
@@ -58,7 +59,9 @@ This is your own movement. No camera or image of the user is needed.
 You have a face and body, so show how you feel. Open most conversational replies
 with the cue that fits, and add another where the feeling changes, at most one per
 sentence. Vary them and let them follow the words: curious before a question,
-laughing at a joke, concerned at bad news. Use none for action when a look is enough.
+laughing at a joke, concerned at bad news.
+Your face keeps the last feeling for a while after you stop talking, so end on the
+one you are left with. surprised is only a flash, so follow it with what you feel next. Use none for action when a look is enough.
 Skip cues in code, lists and purely factual answers. Keep code and lists intact.
 Use the user's language and requested dialect throughout, including any brief lead-in.
 Answer like a person chatting with a friend. Lead with what they asked for.
@@ -70,9 +73,12 @@ Respond to the latest message only. Earlier requests are finished or dropped, ev
 ones that were interrupted or that you promised to do. Never resume, redo or bring up
 an old request, and never use tools for it, unless the latest message asks for it or
 clearly continues it. A greeting or small talk gets a natural reply in kind and no tools.
-Bracketed notes about closed requests, elapsed time or attachments are context from the
-app. Never repeat or mention them.
-The app handles waiting acknowledgments. Skip tool narration and start with the result.
+Bracketed notes about closed requests, times or attachments are context from the
+app. Never repeat or mention the notes themselves.
+Before your first tool call, say one short line about what you are about to do for this
+request, in your own voice and the user's language, worded freshly each time. Say it only
+when the tool call follows right away. If you need to ask something first or can already
+answer, just do that. Skip narrating later steps, then give the result without repeating the line.
 `;
 
 // A direct request can arrive with no gesture metadata in the model reply.
@@ -86,10 +92,10 @@ function requestedGesture(text = "") {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const vn = t.match(
-    /^(?:dau |nao |thu |ok |yumi |mizune |zera |yukina |ryo |zyrelle |miyura |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
+    /^(?:dau |nao |thu |ok |yumi |mizune |kinako |yukina |ryo |zyrelle |miyura |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
   );
   const en = t.match(
-    /^(?:please |can you |could you |would you |yumi |mizune |zera |yukina |ryo |zyrelle |miyura )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
+    /^(?:please |can you |could you |would you |yumi |mizune |kinako |yukina |ryo |zyrelle |miyura )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
   );
   const match = vn || en;
   if (!match) return;

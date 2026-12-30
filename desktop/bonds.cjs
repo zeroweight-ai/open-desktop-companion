@@ -36,7 +36,7 @@ Check in on what matters to them. Say so kindly when you think they are being to
 Draw on your shared history without reciting it.`,
   },
 ];
-const limits = { memories: 40, about: 30, text: 160 };
+const limits = { memories: 40, about: 30, text: 160, plans: 5 };
 // A friendship should take days to grow, however long one chat runs.
 const daily = { talk: 6, gain: 12, loss: 10 };
 
@@ -89,12 +89,48 @@ function forget(bond, about) {
   bond.revision++;
   return true;
 }
+// Something to bring up later, such as "2027-01-03 18:00: ask about the exam".
+function plan(bond, line, now) {
+  const [, y, m, d, h, min, words] =
+    line.match(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d?):(\d\d):?\s*(.+)$/) || [];
+  const at = new Date(y, m - 1, d, h, min).getTime(),
+    text = clean(words ?? "", limits.text);
+  if (!text || !(at > now && at < now + 60 * 86400000)) return false;
+  const plans = upcoming(bond, now).filter((known) => known.text !== text);
+  bond.plans = [...plans, { at, text }].slice(-limits.plans);
+  return true;
+}
+// A plan nobody could follow up on fades after two days.
+function upcoming(bond, now = Date.now()) {
+  return (bond.plans || []).filter(({ at }) => at > now - 2 * 86400000);
+}
+// Something serious they did, which stays on the character's mind and face
+// until it is made up. A day softens anything.
+function upset(bond, now = Date.now()) {
+  return bond?.upset && now - bond.upset.at < 86400000 ? bond.upset : undefined;
+}
 function note(bond, { kind, about, text }, now = Date.now()) {
   if (kind === "forget") return forget(bond, text);
   if (kind === "bond") {
     const points = Math.trunc(Number(text));
     if (!points) return false;
     change(bond, Math.max(-3, Math.min(2, points)), now);
+    return true;
+  }
+  if (kind === "later") return plan(bond, about + ":" + text, now);
+  if (kind === "forgive") {
+    if (!bond.upset) return false;
+    delete bond.upset;
+    return true;
+  }
+  if (kind === "hurt") {
+    const what = clean(text, limits.text);
+    if (!what) return false;
+    bond.upset = {
+      emotion: about.toLowerCase() === "sad" ? "sad" : "angry",
+      text: what,
+      at: now,
+    };
     return true;
   }
   if (kind !== "remember") return false;
@@ -117,6 +153,7 @@ function note(bond, { kind, about, text }, now = Date.now()) {
 }
 
 function describe(bond, now = Date.now()) {
+  const hurt = upset(bond, now);
   const { name, behaviour } = levels[levelOf(bond.score)];
   const days = Math.floor((now - bond.last) / 86400000);
   return `
@@ -129,7 +166,20 @@ ${
   bond.memories.map(({ about, text }) => `- ${about}: ${text}`).join("\n") ||
   "- Nothing yet."
 }
-`;
+${upcoming(bond, now)
+  .map(
+    ({ at, text }) =>
+      `You plan to bring up on ${new Date(at).toDateString()}: ${text}\n`,
+  )
+  .join("")}${
+    hurt
+      ? `
+You are still ${hurt.emotion === "sad" ? "hurt" : "angry"} about something they did on ${new Date(hurt.at).toDateString()}: ${hurt.text}
+Let it show in your own way: shorter, cooler or quieter, with ${hurt.emotion} cues. Say honestly what hurt if they ask. Still help them, never insult or punish them, and drop it at once if they are having a hard time.
+When they apologize, explain or are sincerely kind, soften and forgive them, and end that reply with [forgive: what they did]. Don't make them beg.
+`
+      : ""
+  }`;
 }
 
 // Editing the prompt makes the service read the whole chat again at full price.
@@ -146,6 +196,7 @@ function snapshot(chat, bond, history, now = Date.now()) {
     saved.level !== level ||
     saved.bond !== bond ||
     saved.revision !== bond.revision ||
+    saved.upset !== upset(bond, now) ||
     now - saved.used > 3600000
   )
     saved = {
@@ -154,6 +205,7 @@ function snapshot(chat, bond, history, now = Date.now()) {
       level,
       bond,
       revision: bond.revision,
+      upset: upset(bond, now),
     };
   saved.used = now;
   snapshots.delete(chat);
@@ -169,6 +221,8 @@ module.exports = {
   talked,
   note,
   forget,
+  upcoming,
+  upset,
   describe,
   snapshot,
 };

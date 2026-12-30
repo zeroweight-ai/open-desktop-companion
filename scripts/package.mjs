@@ -33,6 +33,7 @@ fs.writeFileSync(
     name: pkg.name,
     version: pkg.version,
     main: pkg.main,
+    // Names the data folder and key storage. Changing it loses both.
     productName: "ZeroWeight",
     updates: {
       feed: process.env.ZW_UPDATE_FEED || pkg.updates.feed,
@@ -80,7 +81,7 @@ await packager({
   dir: stage,
   out: "release",
   overwrite: true,
-  name: "ZeroWeight",
+  name: "ZeroWeight AI",
   appBundleId: "app.zeroweight.desktop",
   electronZipDir: process.env.ELECTRON_ZIP_DIR,
   asar: false,

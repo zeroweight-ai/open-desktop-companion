@@ -53,7 +53,6 @@ External recognition and synthesis only. No local speech recognition, voice gene
 | Gemini Transcribe Live ASR | Gemini Developer API live transcription, 16 kHz mono PCM, interim replacement and final segments. Verify gemini-transcribe-live-1 at implementation. Keep Vertex/Cloud model IDs and auth separate |
 | Cartesia TTS | Sonic streaming WebSocket with unique context per utterance, text continuations, termination and cancellation. Request timing data where supported |
 | ElevenLabs TTS | Multi-context streaming, explicit close/flush per utterance, alignment when available. Verify selected voice/model supports streaming |
-| Deepgram TTS | Aura streaming with Speak, Flush and Clear. Respect flush limits, isolate late frames from cleared streams |
 
 Check current official docs before coding. Pin tested SDK/API versions and record model, language, sample format, timing events, limits and region in a capability table. Do not treat provider segment finalization as a universal conversational endpoint. Expose only supported combinations. Use fake transports for CI and opt-in live tests with user-provided keys. Never put secrets in logs or installers.
 

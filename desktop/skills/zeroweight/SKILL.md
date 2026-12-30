@@ -5,7 +5,7 @@ description: How the ZeroWeight AI desktop app works. Setup, AI and voice servic
 
 # ZeroWeight AI desktop app
 
-A free, open source (MIT) desktop app for talking with animated AI companions by text or voice. There is no ZeroWeight account or subscription. People connect their own AI provider, and that provider may charge them.
+A free, open source (MIT) desktop app for talking with animated AI companions by text or voice. There is no ZeroWeight AI account or subscription. People connect their own AI provider, and that provider may charge them.
 
 - Source and downloads: https://github.com/zeroweight-ai/open-desktop-companion (releases at /releases/latest)
 - Bugs and ideas: https://github.com/zeroweight-ai/open-desktop-companion/issues
@@ -23,11 +23,12 @@ Settings → AI service. Choose one:
 
 ## Voice (optional)
 
-- Settings → Voice is how companions speak: Gemini, Cartesia, ElevenLabs or Deepgram. "Play a sample" tests it.
+- Settings → Voice is how companions speak: Gemini, Cartesia or ElevenLabs. "Play a sample" tests it.
 - Settings → Listening is how they hear: Deepgram, ElevenLabs or Gemini.
-- One Gemini, ElevenLabs or Deepgram key covers both.
+- One Gemini or ElevenLabs key covers both. Deepgram only listens, and Cartesia only speaks.
+- If ElevenLabs voices don't load, the key needs the Voices (read) and Text to Speech permissions in the ElevenLabs account.
 - To change one character's voice: Settings → Characters → pick the character → Voice → Change. Some services can clone a voice you have permission to use.
-- Tap the microphone in the message field to talk hands-free, and tap again to stop. Under it, choose the spoken language. Auto-detect is the default, and picking a language is more accurate.
+- Tap the microphone in the message field to talk hands-free, and tap again to stop. Under it, choose the spoken language. Auto-detect is the default and goes by the language of the chat. Picking one overrides it and is remembered for that chat.
 - Companions speak only while visible. Headphones prevent echo.
 
 ## Characters
@@ -41,7 +42,10 @@ Settings → AI service. Choose one:
 - Every character has their own memory of the user and their own relationship. Nothing is shared between them, but one can ask another a question when the user wants that.
 - Memories carry over to new chats with the same character. Old chat messages do not.
 - The hearts beside the character's name show the relationship from 0 to 100: Just met, Getting to know you (20), Friend (40), Close friend (60), Best friend (80). It grows by talking, sharing and kindness, a limited amount each day. Time away never lowers it. Being hurtful can.
-- Click the hearts to see what that character remembers, delete single memories or start over.
+- Click the hearts, then Memories, to search what that character remembers, delete single memories or start over.
+- Characters know the user's local date and time from their messages, so they can greet them by the hour or notice a late night.
+- Feelings show on the face and fade: surprise in a moment, joy in about a minute, sadness and anger in a few. Real hurt lasts until the user makes up with them, or a day. The relationship card shows what happened. Settings → General → Expressions sets how strong faces are.
+- Companions can write first: a hello, a thought or a follow-up on something the user mentioned. One manager chooses at most one of them at a time, and nobody writes during quiet hours, while the user is away or busy, or after a few unanswered messages. Settings → General → "Companions write first" sets Never, up to 2 or up to 4 a day, and quiet hours. Settings → Characters → a character → "Writes to you first" sets how often that one does. Planned follow-ups are listed under Memories and can be removed.
 - Private sessions neither use nor change memories and hearts.
 
 ## Tasks on this computer
@@ -65,6 +69,6 @@ Chats, settings and memories are stored unencrypted on this computer. Messages, 
 - Usage limit: check the plan or billing at the provider.
 - No reply: check the internet connection, then Try again.
 - No voice: show the companion (screen icon → Show companion), check Settings → Voice and play a sample.
-- It can't hear: allow the microphone for ZeroWeight in the system's privacy settings, then check Settings → Listening and the spoken language. Camera and screen sharing also need system permission.
+- It can't hear: allow the microphone for ZeroWeight AI in the system's privacy settings, then check Settings → Listening and the spoken language. Camera and screen sharing also need system permission.
 - Slow or costly replies: turn off tasks, start a new chat for a new topic, and send fewer pictures.
 - Still stuck: open an issue on GitHub with the steps, never with keys or private chats.

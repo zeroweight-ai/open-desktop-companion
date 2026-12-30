@@ -2,13 +2,33 @@ const { personas, cast } = require("./personas.cjs");
 
 // New profiles start with the first character.
 const defaults = {
-  zera: { name: "Zera", idle: "energetic", ...personas.zera },
-  yumi: { name: "Yumi", idle: "playful", ...personas.yumi },
-  mizune: { name: "Mizune", idle: "sleepy", ...personas.mizune },
-  yukina: { name: "Yukina", idle: "cool", ...personas.yukina },
-  ryo: { name: "Ryo", idle: "calm", ...personas.ryo },
-  zyrelle: { name: "Zyrelle", idle: "elegant", ...personas.zyrelle },
-  miyura: { name: "Miyura", idle: "dreamy", ...personas.miyura },
+  mizune: {
+    name: "Mizune",
+    idle: "playful",
+    reach: "sometimes",
+    ...personas.mizune,
+  },
+  kinako: {
+    name: "Kinako",
+    idle: "energetic",
+    reach: "often",
+    ...personas.kinako,
+  },
+  yumi: { name: "Yumi", idle: "playful", reach: "often", ...personas.yumi },
+  yukina: { name: "Yukina", idle: "cool", reach: "rarely", ...personas.yukina },
+  ryo: { name: "Ryo", idle: "calm", reach: "rarely", ...personas.ryo },
+  zyrelle: {
+    name: "Zyrelle",
+    idle: "elegant",
+    reach: "sometimes",
+    ...personas.zyrelle,
+  },
+  miyura: {
+    name: "Miyura",
+    idle: "dreamy",
+    reach: "sometimes",
+    ...personas.miyura,
+  },
 };
 
 // Adds characters that shipped after a profile was saved, built-ins first.
@@ -34,6 +54,11 @@ function idle(id, profile) {
   return profile?.idle || defaults[id]?.idle || "balanced";
 }
 
+// How often a character writes first: often, sometimes, rarely or never.
+function reach(id, profile) {
+  return profile?.reach || defaults[id]?.reach || "sometimes";
+}
+
 function portrait(id, profile) {
   return (
     profile.cover || (profile.avatar ? "mark.png" : "../" + id + ".cover.webp")
@@ -45,7 +70,7 @@ function portrait(id, profile) {
 const geminiVoices = {
   yumi: "Zephyr",
   mizune: "Zephyr",
-  zera: "Zephyr",
+  kinako: "Zephyr",
   yukina: "Zephyr",
   ryo: "Puck",
   zyrelle: "Zephyr",
@@ -93,6 +118,7 @@ module.exports = {
   defaults,
   upgrade,
   idle,
+  reach,
   portrait,
   defaultVoice,
   speech,

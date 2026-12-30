@@ -1,7 +1,16 @@
 // Characters write private notes to the app inside their replies, such as
 // [remember job: works as a nurse]. This removes them from the stream before
 // anything is shown or spoken, even when a note is split across tokens.
-const names = ["remember", "forget", "bond", "ask", "guide"];
+const names = [
+  "remember",
+  "forget",
+  "bond",
+  "ask",
+  "guide",
+  "later",
+  "hurt",
+  "forgive",
+];
 const kinds = names.join("|");
 const complete = new RegExp(
   `^\\[(${kinds})\\b([^\\[\\]\\n:]{0,60}):([^\\]\\n]{0,500})\\]`,

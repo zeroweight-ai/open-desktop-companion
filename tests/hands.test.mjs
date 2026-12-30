@@ -98,6 +98,56 @@ test("hands-free disconnects after 30 idle seconds and drains pre-roll before li
   assert.equal(sockets.length, 2);
 });
 
+test("a new language switches at once, but never in the middle of a sentence", (t) => {
+  let now = 1000;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => now);
+  const packets = [],
+    turns = [];
+  window.zw.send = (kind, v) => {
+    if (kind === "radio" && v.kind !== "write") packets.push(v);
+  };
+  const audio = new AudioSession({
+    live() {},
+    settings: () => ({}),
+    submit: (text) => turns.push(text),
+    busy: () => false,
+  });
+  const a = (audio.mic = {
+    id: "first",
+    lane: "mic",
+    node: {},
+    config: { provider: "Deepgram", language: "auto" },
+    t: new Transcript(),
+    last: 0,
+    level: 0,
+    frames: [],
+  });
+  audio.speak("vi");
+  assert.deepEqual(
+    packets.map((p) => [p.kind, p.language]),
+    [
+      ["close", undefined],
+      ["open", "vi"],
+    ],
+  );
+  audio.speak("vi");
+  assert.equal(packets.length, 2);
+  audio.asr({ id: a.id, seq: 1, event: "partial", data: "xin chào" });
+  audio.speak("en");
+  assert.equal(packets.length, 2, "waits for the sentence");
+  audio.commit(a);
+  assert.deepEqual(turns, ["xin chào"]);
+  assert.equal(packets.at(-1).language, "en");
+  // While the lane is closed, the next one simply uses the new language.
+  a.id = null;
+  audio.speak("ja");
+  assert.equal(packets.length, 4);
+  assert.equal(a.config.language, "ja");
+  audio.mic = null;
+  audio.speak("ja");
+});
+
 test("OpenRouter automatically finishes each utterance and rearms hands-free", (t) => {
   let now = 10;
   t.mock.method(performance, "now", () => now);

@@ -1,3 +1,4 @@
+import { paint } from "./colors.mjs";
 import chats from "../desktop/chats.cjs";
 import { confirmAction } from "./confirm.mjs";
 const $ = (id) => document.getElementById(id);
@@ -72,6 +73,8 @@ export function sidebar({
     name.textContent = chat.title;
     const line = open.querySelector("small");
     line.textContent = preview || (chat.title ? "" : "New chat");
+    if (chat.unread)
+      line.setAttribute("aria-label", "New message: " + line.textContent);
     open.title = [chat.title, line.textContent].filter(Boolean).join("\n");
   }
   function draw() {
@@ -90,7 +93,7 @@ export function sidebar({
       const open = row.querySelector(".openChat");
       showPreview(open, chat, preview);
       const img = open.querySelector("img");
-      img.src = image(chat.character);
+      paint(img, chat.character).src = image(chat.character);
       img.alt = characterName(chat.character);
       if (chat.id === book.activeChat)
         open.setAttribute("aria-current", "page");
@@ -98,6 +101,7 @@ export function sidebar({
         dismiss();
         select(chat);
       };
+      row.classList.toggle("unread", !!chat.unread);
       const more = row.querySelector(".chatMore");
       more.setAttribute("aria-label", "Rename or delete " + title);
       more.onclick = () => edit(chat);
@@ -125,7 +129,7 @@ export function sidebar({
       option.type = "button";
       option.value = id;
       option.className = "choice";
-      img.src = image(id);
+      paint(img, id).src = image(id);
       img.alt = "";
       option.append(img, characterName(id));
       option.onclick = () => {

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    />
+    <title>Message</title>
+    <style>
+      @font-face {
+        font-family: Figtree;
+        src: url(fonts/figtree.woff2) format("woff2");
+        font-weight: 300 900;
+      }
+      :root {
+        --ink: #1b1715;
+        font:
+          500 15px/1.4 Figtree,
+          system-ui,
+          sans-serif;
+        color: var(--ink);
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+        user-select: none;
+      }
+      #bubble {
+        position: relative;
+        margin: 4px 18px 8px 4px;
+        display: flex;
+        align-items: flex-start;
+        background: #ffffff;
+        border: 2px solid var(--ink);
+        border-radius: 20px;
+        box-shadow: 4px 4px 0 var(--ink);
+        animation: pop 0.3s ease-out;
+        transform-origin: 100% 100%;
+      }
+      .flip #bubble {
+        margin: 4px 8px 8px 18px;
+        transform-origin: 0 100%;
+      }
+      /* The tail belongs only to the character on screen. */
+      .tail #bubble::after {
+        content: "";
+        position: absolute;
+        right: -10px;
+        bottom: 22px;
+        width: 14px;
+        height: 14px;
+        background: inherit;
+        border: solid var(--ink);
+        border-width: 2px 2px 0 0;
+        border-radius: 0 4px 0 0;
+        transform: rotate(45deg);
+      }
+      .tail.flip #bubble::after {
+        right: auto;
+        left: -9px;
+        transform: rotate(-135deg);
+      }
+      button {
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      #open {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        gap: 10px;
+        padding: 12px 0 12px 12px;
+      }
+      img {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        box-sizing: border-box;
+        object-fit: cover;
+        object-position: 50% 10%;
+        background: var(--tint);
+        border: 2px solid var(--ink);
+        border-radius: 50%;
+      }
+      #open span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      strong {
+        display: block;
+        font-weight: 800;
+      }
+      #text {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 5;
+      }
+      #close {
+        flex: none;
+        width: 32px;
+        height: 32px;
+        margin: 4px 4px 0 0;
+        padding: 8px;
+      }
+      svg {
+        display: block;
+        fill: none;
+        stroke: #5f5853;
+        stroke-width: 2.25;
+        stroke-linecap: round;
+      }
+      #close:hover svg {
+        stroke: var(--ink);
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: scale(0.7);
+        }
+        65% {
+          opacity: 1;
+          transform: scale(1.04);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #bubble {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bubble" role="status">
+      <button id="open" title="Open chat">
+        <img alt="" />
+        <span><strong></strong><span id="text"></span></span>
+      </button>
+      <button id="close" title="Dismiss" aria-label="Dismiss">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M5 5l14 14M19 5 5 19" />
+        </svg>
+      </button>
+    </div>
+    <script src="bubble.js"></script>
+  </body>
+</html>

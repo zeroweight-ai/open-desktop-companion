@@ -14,6 +14,16 @@ const request = (id) => ({
   character: "Yumi",
   history: [{ role: "user", text: "こんにちは" }],
 });
+// What OpenAI streams back, and a request read as one list of messages.
+const responses = (delta) =>
+  "data: " +
+  JSON.stringify({ type: "response.output_text.delta", delta }) +
+  '\n\ndata: {"type":"response.completed"}\n\n';
+const sentBody = ({ body }) => {
+  const sent = JSON.parse(body);
+  const system = { role: "system", content: sent.instructions };
+  return sent.input ? { ...sent, messages: [system, ...sent.input] } : sent;
+};
 test("worker crash is contained and new request starts a clean worker", async (t) => {
   t.after(() => agent.quit());
   const events = [];
@@ -46,11 +56,11 @@ test("Hermes maps visible context only and sends no tool definitions", async (t)
   t.after(() => agent.quit());
   let body;
   t.mock.method(globalThis, "fetch", async (url, opts) => {
-    body = JSON.parse(opts.body);
-    assert.equal(new URL(url).hostname, "api.openai.com");
-    return new Response(
-      'data: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n',
-    );
+    body = sentBody(opts);
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    assert.equal(body.model, "gpt-6.1-terra");
+    assert.deepEqual(body.reasoning, { effort: "none" });
+    return new Response(responses("answer"));
   });
   const events = [];
   await agent.run(
@@ -94,7 +104,8 @@ test("Hermes AIAgent executes a real file tool, follows up and streams a final a
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(events[0].value, { id: "call_1", name: "write_file" });
+  assert.equal(events[0].value, "Let me write that.\n", "says so first");
+  assert.deepEqual(events[1].value, { id: "call_1", name: "write_file" });
   assert.ok(
     events.some(
       (e) =>
@@ -106,15 +117,16 @@ test("Hermes AIAgent executes a real file tool, follows up and streams a final a
   );
   assert.deepEqual(
     events.filter((e) => e.kind === "done").map((e) => e.id),
-    [12, 13, 14, 15, 16, 30, 31, 32, 33, 17, 18, 19],
+    [12, 13, 14, 15, 16, 30, 31, 32, 33, 34, 17, 18, 19],
   );
-  assert.equal(
+  assert.deepEqual(
     events
       .filter((e) => e.kind === "delta" && e.id === 12)
       .map((e) => e.value)
       .join("")
-      .trim(),
-    "Task complete.",
+      .trim()
+      .split(/\n+/),
+    ["Let me write that.", "Task complete."],
   );
 });
 
@@ -165,16 +177,12 @@ test("Talk streams raw input first and processes edits independently without too
     edited = Promise.withResolvers();
   const raw = "what thyme is it";
   t.mock.method(globalThis, "fetch", async (url, opts) => {
-    const body = JSON.parse(opts.body);
+    const body = sentBody(opts);
     calls.push(body);
     const editing = calls.length === 2;
     if (editing) await gate.promise;
     const content = editing ? "What time is it?" : "Here’s the time.";
-    return new Response(
-      "data: " +
-        JSON.stringify({ choices: [{ delta: { content } }] }) +
-        "\n\ndata: [DONE]\n\n",
-    );
+    return new Response(responses(content));
   });
   await agent.run(
     {
@@ -195,7 +203,7 @@ test("Talk streams raw input first and processes edits independently without too
   assert.match(calls[0].messages[0].content, /phonetic similarity/);
   assert.equal(calls[0].messages.at(-1).content[0].text, raw);
   assert.equal(
-    calls[0].messages.at(-1).content.at(-1).image_url.url,
+    calls[0].messages.at(-1).content.at(-1).image_url,
     "data:image/jpeg;base64,YQ==",
   );
   assert.equal(calls.length, 2);
@@ -288,10 +296,8 @@ test("a greeting after visual chat preserves past evidence without resending pix
   t.after(() => agent.quit());
   const calls = [];
   t.mock.method(globalThis, "fetch", async (_, opts) => {
-    calls.push(JSON.parse(opts.body).messages);
-    return new Response(
-      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
-    );
+    calls.push(sentBody(opts).messages);
+    return new Response(responses("ok"));
   });
   const c = new Conversation();
   for (const [text, frame] of [
@@ -332,10 +338,8 @@ test("OpenAI shares a per-chat cache key and stable prefix without replaying ima
   t.after(() => agent.quit());
   const calls = [];
   t.mock.method(globalThis, "fetch", async (_, opts) => {
-    calls.push(JSON.parse(opts.body));
-    return new Response(
-      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
-    );
+    calls.push(sentBody(opts));
+    return new Response(responses("ok"));
   });
   const chatId = crypto.randomUUID();
   for (const [i, frameSource] of [
@@ -384,32 +388,27 @@ function companions() {
     talked: (id) => bonds.talked(bond(id)),
   };
 }
-const openAI = (text) =>
-  new Response(
-    "data: " +
-      JSON.stringify({ choices: [{ delta: { content: text } }] }) +
-      "\n\ndata: [DONE]\n\n",
-  );
+const openAI = (text) => new Response(responses(text));
 
 test("a character remembers alone, asks another one and reads the app guide", async (t) => {
   t.after(() => agent.quit());
   const shared = companions(),
     calls = [],
     events = [];
-  bonds.note(shared.bond("zera"), {
+  bonds.note(shared.bond("kinako"), {
     kind: "remember",
     about: "secret",
     text: "party on Friday",
   });
   const replies = [
-    "Let me ask her!\n[remember name: Linh]\n[ask zera: How do I bake?]\nShe says no.",
+    "Let me ask her!\n[remember name: Linh]\n[ask kinako: How do I bake?]\nShe says no.",
     "[happy:nod] Use butter! [remember name: Wrong]",
-    "Zera says use butter.",
+    "Kinako says use butter.",
     "Let me check.\n[guide: voice]",
     "Open Settings, then Voice.\n[guide: again]",
   ];
   t.mock.method(globalThis, "fetch", async (_, opts) => {
-    calls.push(JSON.parse(opts.body));
+    calls.push(sentBody(opts));
     return openAI(replies[calls.length - 1]);
   });
   const run = (text) =>
@@ -427,25 +426,31 @@ test("a character remembers alone, asks another one and reads the app guide", as
       async () => "fake",
       (_, event) => events.push(event),
     );
-  await run("I'm Linh. Ask Zera how to bake.");
+  await run("I'm Linh. Ask Kinako how to bake.");
   const shown = () =>
     events
       .filter((e) => e.kind === "delta")
       .map((e) => e.text)
       .join("|");
-  assert.equal(shown(), "Let me ask her!|Zera says use butter.");
+  assert.equal(shown(), "Let me ask her!|Kinako says use butter.");
   assert.equal(events.filter((e) => e.kind === "done").length, 1);
-  assert.equal(events.find((e) => e.kind === "tool").text.name, "Asking zera");
+  assert.equal(
+    events.find((e) => e.kind === "tool").text.name,
+    "Asking kinako",
+  );
   const system = calls.map((call) => call.messages[0].content);
-  assert.match(system[1], /Your name is Zera[\s\S]*party on Friday/);
+  assert.match(system[1], /Your name is Kinako[\s\S]*party on Friday/);
   assert.doesNotMatch(system[0] + system[2], /party on Friday/);
-  assert.equal(calls[1].prompt_cache_key, "zw-zera");
-  assert.match(calls[2].messages.at(-1).content, /Zera answered: Use butter!/);
+  assert.equal(calls[1].prompt_cache_key, "zw-kinako");
+  assert.match(
+    calls[2].messages.at(-1).content,
+    /Kinako answered: Use butter!/,
+  );
   // The second pass only adds to the first, so its prefix is cached.
   assert.deepEqual(calls[2].messages.slice(0, 2), calls[0].messages);
   assert.equal(shared.records.yumi.memories[0].text, "Linh");
-  assert.equal(shared.records.zera.memories.length, 1);
-  assert.equal(shared.records.zera.score, 1, "being asked changes nothing");
+  assert.equal(shared.records.kinako.memories.length, 1);
+  assert.equal(shared.records.kinako.score, 1, "being asked changes nothing");
 
   events.length = 0;
   await run("How do I set up voice?");
@@ -498,4 +503,83 @@ test("Claude caches the character apart from the relationship, and private chats
   assert.ok(before.every((block) => block.cache_control && block.text));
   assert.deepEqual(before[0], after[0]);
   assert.match(after[1].text, /name: Linh/);
+});
+
+test("a character can write first, pass, or be interrupted by the user", async (t) => {
+  t.after(() => agent.quit());
+  const calls = [];
+  let answer = "[happy:wave] How did it go?\n[remember name: Wrong]";
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    calls.push(sentBody(opts));
+    if (answer) return openAI(answer);
+    return new Promise((_, reject) =>
+      opts.signal.addEventListener("abort", () => reject(Error("aborted"))),
+    );
+  });
+  const shared = { ...companions(), reaches: () => true };
+  const write = (history = []) =>
+    agent.reachOut(
+      {
+        provider: "OpenAI",
+        method: "key",
+        characterId: "mizune",
+        profile: profiles.defaults.mizune,
+        companions: shared,
+        history,
+      },
+      "You meant to bring this up now: ask about the exam",
+      async () => "fake",
+    );
+  const history = [
+    { role: "assistant", text: "Cut off" },
+    { role: "user", text: "Exam today", at: Date.now() },
+    { role: "assistant", text: "Good luck!" },
+  ];
+  assert.equal(await write(history), "How did it go?");
+  assert.equal(shared.records.mizune.memories.length, 0, "keeps no notes");
+  const { messages, prompt_cache_key } = calls[0];
+  assert.equal(prompt_cache_key, "zw-mizune");
+  assert.deepEqual(
+    messages.map((m) => m.role),
+    ["system", "user", "assistant", "user"],
+  );
+  assert.match(messages[0].content, /You are Mizune[\s\S]*Just met/);
+  assert.match(messages[0].content, /\[later YYYY/);
+  assert.match(messages.at(-1).content, /ask about the exam/);
+
+  for (answer of ["[skip]", "Skip.", "x".repeat(600)])
+    assert.equal(await write(), "");
+  answer = "";
+  const waiting = write();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  agent.stop();
+  assert.equal(await waiting, undefined);
+});
+
+test("the spoken language is read from the chat, and only a known code counts", async (t) => {
+  t.after(() => agent.quit());
+  let answer = "vi",
+    sent;
+  t.mock.method(globalThis, "fetch", async (_, opts) => {
+    sent = sentBody(opts);
+    return answer ? openAI(answer) : new Response("", { status: 500 });
+  });
+  const read = () =>
+    agent.language(
+      { provider: "OpenAI", method: "key" },
+      [
+        { role: "user", text: "Hom nay met qua" },
+        { role: "assistant", text: "Thương ghê" },
+      ],
+      ["en", "vi"],
+      async () => "fake",
+    );
+  assert.equal(await read(), "vi");
+  assert.match(sent.messages[1].content, /^User: Hom nay met qua\nCompanion:/);
+  answer = "`EN`.";
+  assert.equal(await read(), "en");
+  answer = "Klingon";
+  assert.equal(await read(), "auto");
+  answer = "";
+  assert.equal(await read(), undefined);
 });

@@ -1,5 +1,12 @@
 import { idleFor } from "./idles.mjs";
-import { HeadMotion, durations, moods, reaction } from "./reactions.mjs";
+import {
+  HeadMotion,
+  course,
+  durations,
+  gloomy,
+  moods,
+  reaction,
+} from "./reactions.mjs";
 
 // Decides how the character moves in each frame. Speech follows the motion
 // model, everything else is improvised here. The result is rig parameters plus
@@ -99,7 +106,34 @@ export class Performer {
       moods[emotion] && emotion !== "neutral" && strength
         ? { name: emotion, strength, start: this.time, spoke: this.time }
         : null;
+    if (!strength) this.after = null;
+    else if (course[this.mood?.name]?.lingers) {
+      const { lingers, as = emotion } = course[emotion];
+      this.after = { name: as, strength, start: this.time, lingers };
+    }
     if (durations[action]) this.perform(action, strength);
+  }
+  // A serious feeling that stays until the character lets go of it.
+  hold(feeling) {
+    this.held = moods[feeling?.emotion] && feeling.strength ? feeling : null;
+  }
+  // The feeling left on the face between replies, softer than while it is told.
+  resting() {
+    if (this.held)
+      return { name: this.held.emotion, level: 0.9 * this.held.strength };
+    const { after } = this;
+    if (!after) return;
+    // Full for the first half, then it fades too slowly to notice.
+    const left = 1 - (this.time - after.start) / after.lingers;
+    if (left <= 0) return void (this.after = null);
+    return {
+      name: after.name,
+      // Frowns are subtler than smiles, so they keep more of their strength.
+      level:
+        (gloomy.includes(after.name) ? 0.9 : 0.6) *
+        after.strength *
+        Math.min(1, 2 * left),
+    };
   }
   perform(action, strength = 1, idle = false) {
     // Let the pose an interrupted gesture reached fade instead of vanishing.
@@ -140,6 +174,11 @@ export class Performer {
     const mooded = Math.min(
       1,
       Object.values(this.moods).reduce((sum, v) => sum + v, 0),
+    );
+    // Nobody smiles by habit while they are down.
+    const cheer = Math.max(
+      0,
+      1 - 2 * gloomy.reduce((sum, name) => sum + (this.moods[name] || 0), 0),
     );
     const poise =
       rest *
@@ -292,13 +331,13 @@ export class Performer {
     const generated = this.face || {};
     // Emotion may shape the lips fully in silence, but not hide the lip sync.
     if (out.MouthForm) out.MouthForm *= talking ? 0.45 : 1;
-    add("MouthForm", 0.28 * rest * (1 - 0.5 * this.thought));
+    add("MouthForm", 0.28 * cheer * rest * (1 - 0.5 * this.thought));
     const openness = this.lids();
     for (const side of ["L", "R"]) {
       const eye = "EyeOpen" + side;
       add(eye, 1);
       out[eye] *= openness * (1 - (1 - tone.lids) * poise);
-      add("EyeSmile" + side, 0.08 * rest);
+      add("EyeSmile" + side, 0.08 * cheer * rest);
       add(
         "BrowY" + side,
         rest * (0.1 * noise(0.5 * t, 8) + 0.18 * this.attention) +
@@ -320,7 +359,7 @@ export class Performer {
 
   // The style's resting pose, easing over when the style changes.
   posture(dt) {
-    const held = (this.held ??= { ...this.idle.pose });
+    const held = (this.stood ??= { ...this.idle.pose });
     for (const key of new Set([
       ...Object.keys(held),
       ...Object.keys(this.idle.pose),
@@ -336,18 +375,29 @@ export class Performer {
     const mood = this.mood;
     if (mood) {
       if (talking) mood.spoke = this.time;
-      if (this.time - mood.spoke > 2.6) this.mood = null;
+      const { flash } = course[mood.name] || {};
+      if (this.time - (flash ? mood.start : mood.spoke) > (flash || 2.6))
+        this.mood = null;
+      // Fading starts once the reply is over.
+      if (this.after && talking) this.after.start = this.time;
     }
+    const resting = this.mood ? null : this.resting();
     const emotion = {};
     let energy = 1,
       bounce = 0;
-    for (const name of new Set([...Object.keys(this.moods), mood?.name])) {
+    for (const name of new Set([
+      ...Object.keys(this.moods),
+      mood?.name,
+      resting?.name,
+    ])) {
       if (!name) continue;
       const current = this.mood?.name === name;
       // Strongest as the feeling arrives, then a level she can talk through.
       const goal = current
         ? mood.strength * (this.time - mood.start < 1.1 ? 1 : 0.7)
-        : 0;
+        : resting?.name === name
+          ? resting.level
+          : 0;
       const level = this.moods[name] || 0;
       const next = level + (goal - level) * mix(dt, goal > level ? 0.16 : 0.7);
       if (!goal && next < 0.01) {
@@ -423,8 +473,11 @@ export class Performer {
       const [action, , strength] = fidget.find(
         ([, weight]) => (pick -= weight) < 0,
       );
-      this.perform(action, strength, true);
-      this.nextGesture = t + this.between(...every);
+      // Someone upset does not bounce or laugh to themselves.
+      const down = gloomy.includes(this.resting()?.name);
+      if (down) this.perform("look_away", 0.6, true);
+      else this.perform(action, strength, true);
+      this.nextGesture = t + this.between(...every) * (down ? 1.5 : 1);
     } else if (state === "listening") {
       this.perform(pick < 0.65 ? "nod" : "tilt", pick < 0.65 ? 0.32 : 0.6);
       this.nextGesture = t + this.between(3.5, 7.5);

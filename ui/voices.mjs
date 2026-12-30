@@ -5,10 +5,19 @@ const builtins = {
     "Kore Puck Charon Zephyr Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat"
       .split(" ")
       .map((name) => ({ name, id: name })),
-  Deepgram:
-    "Thalia Helena Apollo Arcas Aries Amalthea Andromeda Asteria Athena Atlas Aurora Callista Cora Cordelia Delia Draco Electra Harmonia Hera Hermes Hyperion Iris Janus Juno Jupiter Luna Mars Minerva Neptune Odysseus Ophelia Orion Orpheus Pandora Phoebe Pluto Saturn Selene Theia Vesta Zeus"
-      .split(" ")
-      .map((name) => ({ name, id: "aura-2-" + name.toLowerCase() + "-en" })),
+};
+const problems = {
+  access: (p) =>
+    p === "ElevenLabs"
+      ? "This key can’t list voices. In ElevenLabs, edit the key and allow Voices (read) and Text to Speech, then try again. You can also use Add voice with a voice ID."
+      : "This key can’t list voices. Check its permissions in your " +
+        p +
+        " account, then try again.",
+  key: (p) =>
+    p + " didn’t accept this key. Replace it in Saved keys, then try again.",
+  offline: (p) =>
+    "Couldn’t reach " + p + ". Check your internet, then try again.",
+  service: (p) => p + " couldn’t send its voices. Try again in a moment.",
 };
 // The voice card on a character's page and the list that opens beneath it.
 export function voiceSection({
@@ -31,7 +40,7 @@ export function voiceSection({
     items = new Map(),
     session = 0, // invalidates replies for a list that is no longer shown
     loading = false,
-    failed = false,
+    failed = "", // why the list is incomplete
     cloning = false,
     creating = false,
     preview;
@@ -142,7 +151,8 @@ export function voiceSection({
     session++;
     provider = p;
     items = new Map((builtins[p] || []).map((v) => [v.id, v]));
-    loading = failed = false;
+    loading = false;
+    failed = "";
     search.value = $("voiceKey").value = "";
     filter.value = "all";
     status.textContent = "";
@@ -160,17 +170,13 @@ export function voiceSection({
         return button;
       }),
     );
-    const usable = hasKey(p),
-      remote = p !== "Deepgram";
+    const usable = hasKey(p);
     form.hidden = true;
     $("voiceServices").hidden = false;
     $("voiceKeyForm").hidden = usable;
     $("voiceKeyForm").querySelector("label").textContent = p + " key";
     $("browseVoices").hidden = !usable;
-    filter.hidden = $("addVoice").hidden = !remote;
-    if (!usable) return;
-    if (remote) load();
-    else render();
+    if (usable) load();
   }
   $("getVoiceKey").onclick = () => window.zw.send("link", keyPages[provider]);
   $("voiceKey").oninput = () => ($("voiceKeyError").textContent = "");
@@ -241,7 +247,7 @@ export function voiceSection({
       else list.append(row);
     }
     $("voiceStatus").textContent = failed
-      ? "Couldn’t load every voice. Check your key, then try again."
+      ? problems[failed](provider)
       : loading
         ? "Loading voices…"
         : list.childElementCount
@@ -253,7 +259,7 @@ export function voiceSection({
     const mine = session,
       ask = { provider, draftKey: draftKey(provider) };
     loading = true;
-    failed = false;
+    failed = "";
     render();
     try {
       let cursor;
@@ -261,6 +267,10 @@ export function voiceSection({
       do {
         const page = await window.zw.ask("voices", { ...ask, cursor });
         if (mine !== session) return;
+        if (page.problem !== undefined) {
+          failed = problems[page.problem] ? page.problem : "service";
+          break;
+        }
         for (const v of page.items) items.set(v.id, v);
         cursor = page.cursor;
         if (seen.has(cursor)) throw Error();
@@ -268,7 +278,7 @@ export function voiceSection({
         if (cursor) render();
       } while (cursor);
     } catch {
-      failed = true;
+      failed = "service";
     }
     if (mine !== session) return;
     loading = false;

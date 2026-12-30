@@ -1,10 +1,20 @@
 const validId = (id) => typeof id === "string" && /^[\w-]{8,80}$/.test(id);
 
+// Why a request was refused, in one word the voice list can explain.
+// ElevenLabs answers 401 both for a wrong key and for one without permission.
+async function problem(response) {
+  const text = await response.text().catch(() => "");
+  if (response.status === 403 || text.includes("missing_permissions"))
+    return "access";
+  if (response.status === 401 || text.includes("API_KEY_INVALID")) return "key";
+  return "service";
+}
+
 module.exports = async function voices(request, getKey, send = fetch) {
   const { provider, draftKey, clone } = request;
   if (!["Cartesia", "ElevenLabs", "Gemini"].includes(provider)) throw Error();
   const key = draftKey ?? (await getKey(provider));
-  if (!key) throw Error();
+  if (!key) throw Error("key");
   const cartesia = provider === "Cartesia";
   const gemini = provider === "Gemini";
   const googleUrl = "https://generativelanguage.googleapis.com/v1beta/voices";
@@ -14,14 +24,19 @@ module.exports = async function voices(request, getKey, send = fetch) {
       ? { Authorization: "Bearer " + key, "Cartesia-Version": "2026-08-14" }
       : { "xi-api-key": key };
   async function call(url, body) {
-    const response = await send(url, {
-      method: body ? "POST" : "GET",
-      headers,
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(body ? 90000 : 15000),
-    });
-    if (!response.ok) throw Error();
+    let response;
+    try {
+      response = await send(url, {
+        method: body ? "POST" : "GET",
+        headers,
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(body ? 90000 : 15000),
+      });
+    } catch {
+      throw Error("offline");
+    }
+    if (!response.ok) throw Error(await problem(response));
     return response.json();
   }
   if (clone) {

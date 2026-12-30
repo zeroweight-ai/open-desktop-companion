@@ -276,7 +276,38 @@ export const moods = {
       EarMood: 0.9,
     },
   },
+  angry: {
+    energy: 1.25,
+    style: "angry",
+    add: {
+      MouthForm: -0.85,
+      ...pair("EyeOpen", -0.12),
+      ...pair("BrowAngle", -1),
+      ...pair("BrowY", -0.65),
+      ...pair("BrowForm", -0.9),
+      Blush: 0.3,
+      HeadPitch: -3,
+      Shoulder: 0.3,
+      EarMood: 1,
+    },
+  },
 };
+// What a feeling does once the words are over. `flash` is over in seconds, even
+// in the middle of a sentence. `lingers` is how long it stays on a resting face,
+// and `as` the quieter feeling it settles into. Others end with the reply.
+export const course = {
+  surprised: { flash: 1.4 },
+  happy: { lingers: 60 },
+  excited: { lingers: 60, as: "happy" },
+  laughing: { lingers: 45, as: "happy" },
+  playful: { lingers: 40 },
+  shy: { lingers: 40 },
+  concerned: { lingers: 75 },
+  sad: { lingers: 150 },
+  annoyed: { lingers: 90 },
+  angry: { lingers: 180 },
+};
+export const gloomy = ["concerned", "sad", "annoyed", "angry"];
 export const styleFor = (cue, strength = 1) =>
   (strength && moods[cue?.emotion]?.style) || "neutral";
 

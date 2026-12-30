@@ -177,7 +177,7 @@ test("playback sink checks offsets and drops late data even after stop", (t) => 
     close() {}
   };
   const a = new AudioSession({
-    settings: () => ({ tts: "Deepgram" }),
+    settings: () => ({ tts: "Cartesia" }),
     mark() {},
     pose: (v) => (mouth = v),
     caption() {},
@@ -298,7 +298,10 @@ test("visual history survives voice edits and reload without changing message te
     const c = new Conversation();
     const id = c.start("Thấy gì?", "voice");
     c.pendingFrame = source;
-    assert.deepEqual(c.modelHistory(), [{ role: "user", text: "Thấy gì?" }]);
+    assert.deepEqual(
+      c.modelHistory().map(({ role, text }) => ({ role, text })),
+      [{ role: "user", text: "Thấy gì?" }],
+    );
     c.accept({ id, seq: 1, kind: "delta", text: "Áo đen." });
     c.accept({ id, seq: 2, kind: "done" });
     c.refine({ id, original: "Thấy gì?", text: "Bạn thấy gì?" });
@@ -384,7 +387,7 @@ test("stopping sends words the service never finalized", (t) => {
   assert.deepEqual(notices, []);
   assert.equal(a.mic, null);
 });
-test("a request cut short is closed for the model, and time gaps are visible", () => {
+test("a request cut short is closed for the model, and messages keep their time", () => {
   const closed = /ended before it was finished and is now closed/;
   for (const end of ["stop", "quit"]) {
     let c = new Conversation();
@@ -401,7 +404,7 @@ test("a request cut short is closed for the model, and time gaps are visible", (
     c.start("xin chào", "text");
     const history = c.modelHistory();
     assert.match(history[0].text, closed);
-    assert.match(history[0].text, /The next message came 3 hours later/);
+    assert.equal(history.at(-1).at - history[0].at >= 3 * 3600 * 1000, true);
     assert.equal(history.at(-1).text, "xin chào");
     assert.equal(c.rows[0].text, "mở nhạc lofi");
   }
@@ -412,24 +415,6 @@ test("a request cut short is closed for the model, and time gaps are visible", (
   c.start("Thanks", "text");
   assert.equal(c.modelHistory()[0].text, "Hi");
 });
-test("greetings are never answered with a waiting phrase", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const [text, count] of [
-    ["xin chào", 0],
-    ["Hi there!", 0],
-    ["hey play some music", 1],
-    ["chào, mở nhạc đi", 1],
-  ]) {
-    const c = new Conversation(),
-      shown = [];
-    c.start(text, "text");
-    c.waitForReply(text, (t) => shown.push(t));
-    t.mock.timers.tick(9000);
-    assert.equal(shown.filter(Boolean).length, count, text);
-    if (!count) assert.equal(c.rows.length, 1);
-  }
-});
-
 test("speaking holds through pauses and ends with the audio", () => {
   const { a } = mic();
   assert.equal(a.speaking, false);

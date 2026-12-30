@@ -79,9 +79,42 @@ test("a feeling lasts through the reply, then lets go", () => {
   p.react({ emotion: "happy", action: "none" });
   const during = play(p, 6, () => ({ motion: speech(0) }));
   assert.ok(during.at(-1).params.Blush > 0.2);
-  assert.ok(play(p, 8, () => ({})).at(-1).params.Blush === undefined);
+  const resting = play(p, 8, () => ({})).at(-1).params.Blush;
+  assert.ok(resting > 0.15 && resting < during.at(-1).params.Blush);
+  assert.equal(play(p, 60, () => ({})).at(-1).params.Blush, undefined);
   p.react({ emotion: "happy", action: "nod", strength: 0 });
   assert.equal(play(p, 1, () => ({})).at(-1).params.Blush, undefined);
+});
+
+test("surprise is a flash, even in the middle of speech", () => {
+  const p = new Performer({ random: seeded() });
+  const talk = () => ({ motion: speech(0) });
+  p.react({ emotion: "sad", action: "none" });
+  play(p, 3, talk);
+  p.react({ emotion: "surprised", action: "none" });
+  assert.ok(play(p, 1, talk).at(-1).params.EyeBallForm < -0.5);
+  const later = play(p, 5, talk).at(-1).params;
+  assert.equal(later.EyeBallForm, undefined);
+  assert.ok(later.BrowAngleL > 0.3, "back to what she felt before");
+});
+
+test("anger outlasts joy, and a real hurt stays until it is forgiven", () => {
+  const idle = () => ({});
+  const p = new Performer({ random: seeded() });
+  p.react({ emotion: "angry", action: "none" });
+  assert.ok(play(p, 70, idle).at(-1).params.BrowAngleL < -0.4);
+  assert.equal(play(p, 130, idle).at(-1).params.BrowAngleL, undefined);
+
+  p.hold({ emotion: "angry", strength: 1 });
+  const frames = play(p, 400, idle);
+  assert.ok(frames.at(-1).params.BrowAngleL < -0.5);
+  const mouth = frames.slice(60).map((f) => f.params.MouthForm);
+  assert.ok(Math.max(...mouth) < 0, "never smiles meanwhile");
+  p.react({ emotion: "happy", action: "none" });
+  assert.ok(play(p, 1, () => ({ mouth: 0.4 })).at(-1).params.Blush > 0.3);
+  assert.ok(play(p, 8, idle).at(-1).params.BrowAngleL < -0.4, "not over yet");
+  p.hold(null);
+  assert.equal(play(p, 8, idle).at(-1).params.BrowAngleL, undefined);
 });
 
 test("interrupting any gesture never makes the pose jump", () => {

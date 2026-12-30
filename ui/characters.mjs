@@ -1,3 +1,4 @@
+import { paint } from "./colors.mjs";
 import profiles from "../desktop/characters.cjs";
 import { readOac } from "@vtubify/format";
 import { unzipSync } from "fflate";
@@ -89,7 +90,7 @@ export function characterEditor({
         detail = document.createElement("small");
       row.type = "button";
       row.dataset.id = key;
-      img.src = profiles.portrait(key, p);
+      paint(img, key).src = profiles.portrait(key, p);
       img.alt = "";
       detail.textContent = p.voice
         ? p.voice.provider + " · " + p.voice.name
@@ -132,8 +133,11 @@ export function characterEditor({
     $("profilePrompt").value = draft.prompt || "";
     $("profileKnowledge").value = draft.knowledge || "";
     idle.value = profiles.idle(id, draft);
+    $("profileReach").value = profiles.reach(id, draft);
     describeIdle();
-    $("profileCover").src = key ? profiles.portrait(id, draft) : "mark.png";
+    paint($("profileCover"), id).src = key
+      ? profiles.portrait(id, draft)
+      : "mark.png";
     $("profileFilename").textContent =
       draft.filename || (key ? "Built in" : "Choose an .oac file up to 100 MB");
     $("applyProfile").disabled = false;
@@ -225,6 +229,7 @@ export function characterEditor({
       prompt: $("profilePrompt").value.trim(),
       knowledge: $("profileKnowledge").value.trim(),
       idle: idle.value,
+      reach: $("profileReach").value,
     };
     if (bytes) uploads[id] = bytes;
     draw($("character").value);

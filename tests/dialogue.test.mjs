@@ -139,7 +139,7 @@ test("a long streamed reply is spoken sentence by sentence, not at the end", () 
     "Xem thêm ở https://example.com/a?b nha anh. ",
     "Xong rồi mình tối ưu.",
   ];
-  for (const provider of ["Gemini", "Cartesia", "Deepgram"]) {
+  for (const provider of ["Gemini", "Cartesia"]) {
     const a = session(provider);
     const row = { text: "" };
     const spokenBy = [];
@@ -448,77 +448,6 @@ test("gesture commands avoid duplicate tags, negation and camera questions", () 
   }
 });
 
-test("a slow YouTube request gets one Vietnamese acknowledgment across tool calls", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = new Conversation();
-  const q = "oke luôn. mở youtube xem gần đây MTP có bài gì mới k";
-  const id = c.start(q, "text");
-  const shown = [];
-  c.waitForReply(q, (text) => shown.push(text));
-  t.mock.timers.tick(1000);
-  c.accept({ id, seq: 1, kind: "tool", text: "browser" });
-  t.mock.timers.tick(2499);
-  assert.deepEqual(shown, []);
-  t.mock.timers.tick(1);
-  assert.match(c.rows.at(-1).text, /Để mình.*YouTube/);
-  c.accept({ id, seq: 2, kind: "toolComplete" });
-  c.accept({ id, seq: 3, kind: "tool", text: "browser" });
-  t.mock.timers.tick(120000);
-  assert.deepEqual(shown, [c.rows.at(-1).text]);
-  assert.deepEqual(c.modelHistory(), [{ role: "user", text: q }]);
-  c.accept({ id, seq: 4, kind: "delta", text: "Có nè." });
-  assert.equal(c.rows.at(-1).acknowledgment, true);
-  c.accept({ id, seq: 5, kind: "done" });
-  assert.deepEqual(
-    c.rows.map((r) => r.text),
-    [q, shown[0], "Có nè."],
-  );
-  assert.deepEqual(
-    c.modelHistory().map((row) => row.text),
-    [q, "Có nè."],
-  );
-  assert.equal(c.retryQuestion().text, q);
-  assert.equal(c.rows.length, 1);
-});
-test("ordinary chat goes straight to the answer", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = new Conversation();
-  const q = "tốn tiền server quá nên giờ chuyển qua desktop app";
-  let id = c.start(q, "voice");
-  c.waitForReply(q, () => assert.fail("interrupted the answer"));
-  t.mock.timers.tick(7000);
-  c.accept({ id, seq: 1, kind: "delta", text: "Hợp lý đó." });
-  t.mock.timers.tick(9000);
-  c.accept({ id, seq: 2, kind: "done" });
-  // The model's own lead-in is enough before a task.
-  id = c.start("mở nhạc", "voice");
-  c.waitForReply("mở nhạc", () => assert.fail("said it twice"));
-  c.accept({ id, seq: 1, kind: "delta", text: "Để mình mở nhạc nha." });
-  c.accept({ id, seq: 2, kind: "tool", text: "browser" });
-  t.mock.timers.tick(20000);
-});
-test("fast replies, canceled turns, and errors never trigger a delayed acknowledgment", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = new Conversation();
-  for (const kind of ["delta", "error", "auth", "done", "stop", "replace"]) {
-    const id = c.start("Check YouTube", "voice");
-    c.waitForReply("Check YouTube", () => assert.fail(kind));
-    if (kind === "stop") c.stop();
-    else if (kind === "replace") c.start("Next", "text");
-    else c.accept({ id, seq: 1, kind, text: "ok" });
-    t.mock.timers.tick(9000);
-  }
-});
-test("a slow speech provider cannot hold up the answer behind a waiting message", () => {
-  const a = session();
-  a.reply({ text: "Let me check.", waiting: true }, true);
-  const waiting = a.out.id;
-  a.reply({ text: "Here's the answer." }, true);
-  assert.notEqual(a.out.id, waiting);
-  assert.equal(a.queue.length, 0);
-  assert.equal(sent.at(-1).data.trim(), "Here's the answer.");
-  a.stopOutput();
-});
 test("conversational punctuation survives split tokens, names, ranges and code", () => {
   const input =
     "Sơn Tùng M-TP — có bài mới.\n- SUPERCAR – mới ra\n- Video khác - xem sau.\n10–12, 5 - 2, `a — b`\n```sh\n- foo — bar\n```";
@@ -568,59 +497,39 @@ test("activity tracks overlapping calls and retains only public labels", () => {
   assert.equal(c.rows[0].activity.steps[0].state, "Stopped");
 });
 
-test("a late model preamble before tools never becomes a second bubble or speech request", (t) => {
+test("only the model's own words appear and are spoken around a tool", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const q = "oke cũng hay. Thôi giờ mở nhạc lofi nghe chơi";
-  for (const lead of [
-    "Để mình mở nhạc lofi cho bạn nghe hen.",
-    "Sure, let me check.",
-  ]) {
+  for (const lead of ["Để mình mở nhạc lofi nghe hen.", ""]) {
     const c = new Conversation(),
       audio = session();
     let seq = 0;
+    const q = "mở nhạc lofi nghe chơi";
     const id = c.start(q, "text");
-    const emit = dialogue(
-      (kind, text) => {
-        const previous = c.active;
-        if (!c.accept({ id, seq: ++seq, kind, text })) return;
-        if (kind === "delta") audio.reply(previous);
-        else if (["tool", "done", "message"].includes(kind))
-          audio.reply(previous, true);
-      },
-      "text",
-      q,
-    );
-    c.waitForReply(q, (text) => audio.reply({ waiting: true, text }, true));
-    t.mock.timers.tick(8000);
-    const ack = c.rows.at(-1);
-    assert.ok(ack.acknowledgment);
+    const emit = (kind, text) => {
+      const previous = c.active;
+      c.accept({ id, seq: ++seq, kind, text });
+      if (kind === "delta") audio.reply(previous);
+      else if (previous.text && kind !== "toolComplete")
+        audio.reply(previous, true);
+    };
+    if (lead) emit("delta", lead);
+    emit("tool", "browser");
+    // However long it takes, the app adds nothing.
+    t.mock.timers.tick(120000);
+    emit("toolComplete");
     audio.stopOutput("done");
-    for (const tool of ["skill_view", "browser_exec"]) {
-      for (const ch of lead) emit("delta", ch);
-      emit("tool", tool);
-      emit("toolComplete");
-    }
     emit("delta", "Mở rồi nha.");
     emit("done");
+    audio.stopOutput("done");
+    const said = [lead, "Mở rồi nha."].filter(Boolean);
     assert.deepEqual(
       c.rows.map((r) => r.text),
-      [q, ack.text, "Mở rồi nha."],
+      [q, ...said],
     );
     assert.deepEqual(
       sent.filter((m) => m.kind === "finish").map((m) => m.data.trim()),
-      [ack.text, "Mở rồi nha."],
+      said,
     );
-    assert.equal(c.rows[0].activity.steps.length, 2);
     audio.stopOutput();
   }
-});
-test("a legitimate final answer starting like a lead-in is retained", (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const c = new Conversation();
-  const id = c.start("Translate this", "voice");
-  c.waitForReply("Translate this", () => {});
-  t.mock.timers.tick(8000);
-  c.accept({ id, kind: "delta", seq: 1, text: "Let me know." });
-  c.accept({ id, kind: "done", seq: 2 });
-  assert.equal(c.rows.at(-1).text, "Let me know.");
 });

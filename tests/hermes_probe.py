@@ -30,26 +30,45 @@ with tempfile.TemporaryDirectory() as folder:
     socket.socket.connect = offline
     calls = []
     def respond(self, request, **kwargs):
-        if not request.url.path.endswith("/chat/completions"):
+        if not request.url.path.endswith("/responses"):
             return httpx.Response(404, request=request)
         body = json.loads(request.content)
         calls.append(body)
-        if len(calls) == 1 and "Create sample.txt" in body["messages"][-1]["content"]:
-            delta = {"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function",
-                "function":{"name":"write_file","arguments":json.dumps({"path":"sample.txt","content":"sample"})}}]}
+        if len(calls) == 1 and "Create sample.txt" in json.dumps(body["input"][-1]):
+            item = {"type":"function_call","id":"fc_1","call_id":"call_1","name":"write_file",
+                    "arguments":json.dumps({"path":"sample.txt","content":"sample"}),"status":"completed"}
+            # GPT marks what it says before a tool as commentary.
+            aside = {"id":"msg_0","type":"message","role":"assistant","status":"completed","phase":"commentary",
+                     "content":[{"type":"output_text","text":"Let me write that.","annotations":[]}]}
+            output = [aside, item]
+            events = [{"type":"response.output_item.added","item":{**aside,"content":[]},"output_index":0},
+                      {"type":"response.output_text.delta","delta":"Let me write that.","output_index":0,
+                       "content_index":0,"item_id":"msg_0"},
+                      {"type":"response.output_item.done","item":aside,"output_index":0}]
         else:
-            delta = {"role":"assistant","content":"Task complete."}
-        def event(d, finish=None):
-            return "data: " + json.dumps({"id":"chatcmpl-test","model":"gpt-4.1-mini","created":1,
-                "object":"chat.completion.chunk","choices":[{"index":0,"delta":d,"finish_reason":finish}]}) + "\n\n"
-        stream = event(delta) + event({}, "tool_calls" if "tool_calls" in delta else "stop") + "data: [DONE]\n\n"
+            item = {"id":"msg_1","type":"message","role":"assistant","status":"completed",
+                    "content":[{"type":"output_text","text":"Task complete.","annotations":[]}]}
+            output = [item]
+            events = [{"type":"response.output_text.delta","delta":"Task complete.","output_index":0,
+                       "content_index":0,"item_id":"msg_1"}]
+        events += [{"type":"response.output_item.done","item":item,"output_index":0},
+                   {"type":"response.completed","response":{"object":"response","id":"resp_1",
+                    "status":"completed","output":output,"model":body["model"],"created_at":1,"error":None}}]
+        stream = "".join("data: "+json.dumps(event)+"\n\n" for event in events)
+        return httpx.Response(200,request=request,headers={"Content-Type":"text/event-stream"},content=stream)
+    def chat(request):
+        def event(delta, finish=None):
+            return "data: " + json.dumps({"id":"chatcmpl-test","model":"test","created":1,
+                "object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]}) + "\n\n"
+        calls.append(json.loads(request.content))
+        stream = event({"role":"assistant","content":"Task complete."}) + event({},"stop") + "data: [DONE]\n\n"
         return httpx.Response(200,request=request,headers={"Content-Type":"text/event-stream"},content=stream)
     with patch.object(httpx.Client,"send",respond):
-        worker.turn(dict(id=12,provider="OpenAI",secret="fake-key",character="Yumi",
+        worker.turn(dict(id=12,provider="OpenAI",model="gpt-6.1-terra",secret="fake-key",character="Yumi",
             history=[dict(role="user",text="Create sample.txt with the word sample.")],private=False))
     assert len(calls)==2, len(calls)
-    assert Path("sample.txt").read_text().strip()=="sample", str(calls[-1]["messages"][-1])[:400]
-    assert calls[-1]["messages"][-1]["role"]=="tool"
+    assert Path("sample.txt").read_text().strip()=="sample", str(calls[-1]["input"][-1])[:400]
+    assert calls[-1]["input"][-1]["type"]=="function_call_output"
     routes = []
     def account(self, request, **kwargs):
         body = json.loads(request.content)
@@ -69,7 +88,7 @@ with tempfile.TemporaryDirectory() as folder:
             stream = "".join("event: "+event["type"]+"\ndata: "+json.dumps(event)+"\n\n" for event in events)
             return httpx.Response(200,request=request,headers={"content-type":"text/event-stream"},content=stream)
         if request.url.path.endswith("/chat/completions"):
-            return respond(self, request, **kwargs)
+            return chat(request)
         message = {"id":"msg_1","type":"message","role":"assistant","status":"completed",
                    "content":[{"type":"output_text","text":"Plan reply","annotations":[]}]}
         result = {"object":"response","id":"resp_1","status":"completed","output":[message],
@@ -159,6 +178,7 @@ with tempfile.TemporaryDirectory() as folder:
         for i,(provider,model,start,base) in enumerate([
             ("OpenAI","gpt-6.2-sol","low",None),
             ("OpenAI","gpt-6-sol","none",None),
+            ("OpenAI","gpt-6.1-terra","none",None),
             ("Claude","claude-sonnet-4-6","none","https://api.anthropic.com/v1"),
             ("DeepSeek","deepseek-flash","none","https://api.deepseek.com")]):
             sent.clear()
@@ -171,14 +191,14 @@ with tempfile.TemporaryDirectory() as folder:
     calls.clear()
     with patch.object(httpx.Client,"send",respond):
         for i, key in enumerate(["zw-chat-a", "zw-chat-a", "zw-chat-b"]):
-            worker.turn(dict(id=17+i,provider="OpenAI",secret="fake-key",character="Yumi",
+            worker.turn(dict(id=17+i,provider="OpenAI",model="gpt-6.1-terra",secret="fake-key",character="Yumi",
                 history=[dict(role="user",text="Hello")],cacheKey=key,private=False))
     keys = [body.get("prompt_cache_key") for body in calls]
     assert len(keys) == 3 and keys[0] and keys[0] == keys[1] and keys[1] != keys[2], keys
     # Characters keep their own memories, so Hermes must not offer its shared ones.
-    tools = {tool["function"]["name"] for tool in calls[0]["tools"]}
+    tools = {tool["name"] for tool in calls[0]["tools"] if tool["type"] == "function"}
     assert "write_file" in tools and not tools & {"memory", "session_search"}, tools
     # The same prompt every turn is what lets providers reuse their cache.
-    assert calls[0]["messages"][0] == calls[1]["messages"][0] == calls[2]["messages"][0]
+    assert calls[0]["instructions"] == calls[1]["instructions"] == calls[2]["instructions"]
     assert calls[0]["tools"] == calls[1]["tools"]
     os.chdir(root)

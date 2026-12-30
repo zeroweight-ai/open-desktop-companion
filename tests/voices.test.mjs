@@ -86,3 +86,17 @@ test("invalid uploads never reach a provider", async () => {
   }
   assert.equal(sent, false);
 });
+test("a refused voice list says why", async () => {
+  const list = (send) =>
+    voices({ provider: "ElevenLabs", draftKey: "draft" }, assert.fail, send);
+  const answer = (status, code) => () =>
+    Response.json({ detail: { status: code } }, { status });
+  for (const [send, message] of [
+    [answer(401, "missing_permissions"), "access"],
+    [answer(403, "insufficient_permissions"), "access"],
+    [answer(401, "invalid_api_key"), "key"],
+    [answer(500, "oops"), "service"],
+    [() => Promise.reject(TypeError("fetch failed")), "offline"],
+  ])
+    await assert.rejects(list(send), { message });
+});

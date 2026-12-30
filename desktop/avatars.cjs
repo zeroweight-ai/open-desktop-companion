@@ -28,9 +28,7 @@ module.exports = function avatars(home) {
           !p.name.trim() ||
           p.name.length > 60 ||
           (p.voice &&
-            !["Gemini", "Cartesia", "ElevenLabs", "Deepgram"].includes(
-              p.voice.provider,
-            ))
+            !["Gemini", "Cartesia", "ElevenLabs"].includes(p.voice.provider))
         )
           throw Error();
         const old = previous[id]?.avatar;
