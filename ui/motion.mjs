@@ -1,9 +1,10 @@
 // Tie generated frames to the actual AudioBufferSource start times, including
 // gaps introduced by underruns. Only send the next second of scheduled audio.
 export class MotionTrack {
-  constructor(id, send) {
+  constructor(id, send, style = () => undefined) {
     this.id = id;
     this.send = send;
+    this.style = style;
     this.frames = new Map();
     this.spans = [];
     this.pending = [];
@@ -53,6 +54,7 @@ export class MotionTrack {
         rate: this.rate,
         preview: this.sent - this.played < this.rate * 0.6,
         end,
+        style: this.style(),
       });
       if (end) {
         this.flushed = true;

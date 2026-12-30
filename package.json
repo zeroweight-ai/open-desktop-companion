@@ -11,6 +11,7 @@
     "setup": "node node_modules/electron/install.js && node scripts/build.mjs --setup",
     "smoke": "npm run build && node scripts/run.mjs --smoke",
     "package": "npm run build && node scripts/package.mjs",
+    "release": "npm run package && node scripts/release.mjs",
     "test:integration": "node --test tests/*.integration.mjs",
     "replay": "node scripts/replay.mjs"
   },
@@ -23,11 +24,17 @@
   "devDependencies": {
     "@ai-ecoverse/wasm-webrtc-audio-processing": "2.1.0-2",
     "@electron/packager": "20.3.1",
+    "circle-flags": "2.8.3",
     "electron": "45.7.0",
     "esbuild": "0.28.2",
     "markdown-it": "15.2.1",
+    "pdfjs-dist": "6.5.438",
     "png2icons": "2.0.1",
     "prettier": "3.10.2"
+  },
+  "updates": {
+    "feed": "https://github.com/zeroweight-ai/open-desktop-companion/releases/latest/download",
+    "page": "https://github.com/zeroweight-ai/open-desktop-companion/releases/latest"
   },
   "repository": "https://github.com/zeroweight-ai/open-desktop-companion.git",
   "engines": {

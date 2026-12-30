@@ -2,8 +2,11 @@ import { AvatarFit } from "./avatar-fit.mjs";
 import { readOac } from "@vtubify/format";
 import { Avatar } from "@vtubify/runtime";
 import { AvatarView } from "@vtubify/renderer-webgl";
-import { reaction, HeadMotion } from "./reactions.mjs";
-let cue, cueStart;
+import { Performer, moveBody } from "./performer.mjs";
+let cue;
+const performer = new Performer({
+  calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
+});
 const canvas = document.querySelector("canvas"),
   bridge = window.zw;
 const name = location.search.slice(1).split("&")[0];
@@ -24,10 +27,11 @@ bridge.on((kind, value) => {
   if (kind === "pose") {
     if (value.cue?.id !== pose.cue?.id) {
       cue = value.cue;
-      cueStart = performance.now();
+      if (cue) performer.react(cue);
     }
     pose = value;
   }
+  if (kind === "idle") performer.setIdle(value);
   if (kind === "visible") visible = value;
 });
 canvas.onpointermove = (e) => {
@@ -49,14 +53,13 @@ canvas.oncontextmenu = () => {
   if (hit) bridge.send("menu");
 };
 async function start() {
+  performer.setIdle(await bridge.ask("idle", name));
   const imported = await bridge.ask("avatarData", name);
   const avatar = new Avatar(
     readOac(
       imported ||
         new Uint8Array(
-          await (
-            await fetch(name === "mizune" ? "../mizune.oac" : "../yumi.oac")
-          ).arrayBuffer(),
+          await (await fetch("../" + name + ".oac")).arrayBuffer(),
         ),
       { validate: false },
     ),
@@ -69,109 +72,44 @@ async function start() {
   await view.whenReady();
   const gl = canvas.getContext("webgl2"),
     pixel = new Uint8Array(4);
-  let tilt = 0;
   const probe = new Set();
   let nodPhase = 0,
     singleDip = false;
-  const idle = { ...avatar.behaviors.options };
-  const height = view.frame()[3];
+  // The performer owns blinks and idling. The engine still adds breathing, arm
+  // movement, ears and hair physics.
+  avatar.behaviors.options.autoBlink = false;
+  avatar.behaviors.options.idleSway = false;
   const fit = new AvatarFit(view.frame());
-  const initial = fit.measure(
-    avatar.positions,
-    [0, 0],
-    innerWidth,
-    innerHeight,
-  );
+  const initial = fit.measure(avatar.positions, innerWidth, innerHeight);
   bridge.send("avatarSize", { name, ...initial.size });
-  const head = new HeadMotion();
-  // Keep the low-amplitude idle sway continuous through audio gaps.
-  let lastMotion,
-    weight = 0;
-  const drift = (v) => Math.max(-0.1, Math.min(0.1, v * 0.012)) * height;
+  let lastYaw = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    if (
-      !visible ||
-      now - last <
-        (cue || pose.motion || weight || pose.mouth || pose.listening ? 30 : 64)
-    )
-      return;
+    // Lips need every frame. Everything else looks smooth at half the rate.
+    if (!visible || now - last < (pose.lips ? 14 : 30)) return;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    const { params, root, basePitch } = performer.step(dt, pose);
     avatar.resetParameters();
-    tilt += ((pose.thinking ? -8 : pose.listening ? 6 : 0) - tilt) * 0.2;
-    avatar.setParameter("HeadRoll", tilt);
-    avatar.setParameter("GazeY", pose.thinking ? 0.35 : 0);
-    avatar.setParameter(
-      "HeadPitch",
-      pose.listening ? 3 * Math.sin(now / 330) : 0,
-    );
-    avatar.setParameter("MouthOpen", pose.mouth || 0);
-    avatar.setParameter("MouthForm", pose.listening ? 0.3 : 0);
-    // The model owns blinks and head movement during playback. Preserve engine
-    // breathing, arm gestures and secondary physics as in the video renderer.
-    if (pose.motion) lastMotion = pose.motion;
-    weight = pose.motion
-      ? Math.min(1, weight + dt * 10)
-      : Math.max(0, weight - dt * 6);
-    avatar.behaviors.options.autoBlink = weight ? false : idle.autoBlink;
-    let pan = [0, 0];
-    if (lastMotion && weight) {
-      for (const [id, target] of Object.entries(lastMotion.params)) {
-        const index = avatar.parameterIndex(id);
-        if (index < 0 || !Number.isFinite(target)) continue;
-        const base = avatar.inputs[index];
-        // Stop mouth immediately at a gap or cancel, easing only the pose.
-        const amount = id.startsWith("Mouth") ? Number(!!pose.motion) : weight;
-        avatar.setParameter(id, base + (target - base) * amount);
-      }
-      pan = [
-        -weight * drift(lastMotion.offset.x),
-        weight * drift(lastMotion.offset.y),
-      ];
-    } else {
-      lastMotion = null;
-    }
-    const elapsed = now - cueStart;
-    const offsets = cue && reaction(cue, elapsed, cue.strength);
-    if (cue && !offsets && elapsed >= 0) cue = null;
-    const targets = {};
-    for (const id of Object.keys(head.angles))
-      targets[id] = avatar.inputs[avatar.parameterIndex(id)] ?? 0;
-    const previousYaw = head.angles.HeadYaw;
-    head.step(dt, targets, pan, elapsed, offsets?.HeadYaw);
-    for (const [id, angle] of Object.entries(head.angles))
-      avatar.setParameter(id, angle);
-    const pitchBeforeCue = avatar.inputs[avatar.parameterIndex("HeadPitch")];
-    if (offsets) {
-      for (const [id, delta] of Object.entries(offsets)) {
-        if (id === "HeadYaw") continue;
-        const index = avatar.parameterIndex(id);
-        if (index >= 0) avatar.setParameter(id, avatar.inputs[index] + delta);
-      }
-    }
+    for (const [id, value] of Object.entries(params))
+      avatar.setParameter(id, value);
+    const yaw = params.HeadYaw;
     const steps = Math.max(1, Math.ceil(dt * 60));
     // Distribute the turn across physics steps so hair and accessories
     // don't receive a full frame of displacement in one substep.
     for (let i = 1; i <= steps; i++) {
-      avatar.setParameter(
-        "HeadYaw",
-        previousYaw + ((head.angles.HeadYaw - previousYaw) * i) / steps,
-      );
+      avatar.setParameter("HeadYaw", yaw + (lastYaw - yaw) * (1 - i / steps));
       avatar.update(dt / steps);
     }
-    const framing = fit.measure(
-      avatar.positions,
-      head.pan,
-      innerWidth,
-      innerHeight,
-    );
+    lastYaw = yaw;
+    moveBody(avatar.positions, root, fit.body);
+    const framing = fit.measure(avatar.positions, innerWidth, innerHeight);
 
     view.options.pan = framing.pan;
     view.options.zoom = framing.zoom;
     view.render();
     if (canvas.dataset.ready && cue?.action === "nod") {
-      const dip = pitchBeforeCue - avatar.getParameter("HeadPitch");
+      const dip = basePitch - avatar.getParameter("HeadPitch");
       if (dip > 16) singleDip = true;
       if (singleDip && dip < 4) {
         singleDip = false;
@@ -179,7 +117,7 @@ async function start() {
       }
     }
     if (canvas.dataset.ready && cue?.action === "double_nod" && nodPhase < 4) {
-      const dip = pitchBeforeCue - avatar.getParameter("HeadPitch");
+      const dip = basePitch - avatar.getParameter("HeadPitch");
       if (nodPhase % 2 ? dip < 4 : dip > 10) nodPhase++;
       if (nodPhase === 4) bridge.send("doubleNod");
     }
@@ -206,7 +144,6 @@ async function start() {
         if (
           col < 2 ||
           col >= canvas.width - 2 ||
-          point < 2 * canvas.width ||
           point >= (canvas.height - 2) * canvas.width
         ) {
           bridge.send("clipped", name);

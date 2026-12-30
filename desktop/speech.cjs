@@ -1,7 +1,10 @@
 const WS = require("ws");
+const { codeFor } = require("./languages.cjs");
 const dg = "wss://api.deepgram.com/";
 const eleven = "wss://api.elevenlabs.io/v1/";
-function config({ lane, provider: p, manual, voice }, secret) {
+function config({ lane, provider: p, manual, voice, language }, secret) {
+  // Without a code every service detects the language by itself.
+  const code = codeFor(p, language);
   const headers =
     p === "Deepgram"
       ? { Authorization: "Token " + secret }
@@ -15,10 +18,18 @@ function config({ lane, provider: p, manual, voice }, secret) {
       ? {
           Deepgram:
             dg +
-            "v2/listen?model=flux-general-en&encoding=linear16&sample_rate=16000&eager_eot_threshold=0.6&eot_threshold=0.8",
+            // The unversioned multilingual name still serves ten languages.
+            "v2/listen?model=" +
+            (code === "en"
+              ? "flux-general-en"
+              : "flux-general-multi-v1.5" +
+                (code ? "&language_hint=" + code : "")) +
+            "&encoding=linear16&sample_rate=16000&eager_eot_threshold=0.6&eot_threshold=0.8",
           ElevenLabs:
             eleven +
-            "speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000&language_code=en&commit_strategy=" +
+            "speech-to-text/realtime?model_id=scribe_v2_realtime&audio_format=pcm_16000" +
+            (code ? "&language_code=" + code : "") +
+            "&commit_strategy=" +
             (manual ? "manual" : "vad"),
           Gemini:
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
@@ -138,7 +149,7 @@ function create(key, emit, Socket = WS) {
       if (current()) {
         send(
           "error",
-          p + " unavailable. Check your key, connection and voice settings.",
+          "Couldn’t reach " + p + ". Check your internet and " + p + " key.",
         );
         close(lane);
       }
@@ -196,7 +207,9 @@ function create(key, emit, Socket = WS) {
             setup: {
               model: "models/gemini-transcribe-live-1",
               generationConfig: { responseModalities: ["TEXT"] },
-              inputAudioTranscription: { languageCodes: ["en-US"] },
+              inputAudioTranscription: {
+                languageCodes: [codeFor(p, v.language)].filter(Boolean),
+              },
             },
           });
         if (p === "ElevenLabs" && lane === "out")
@@ -259,10 +272,15 @@ function create(key, emit, Socket = WS) {
           json({ context_id: context, text, flush: final });
         if (p === "Deepgram") {
           if (data) json({ type: "Speak", text });
-          if (final) {
-            while (flush.length && performance.now() - flush[0] > 60000)
-              flush.shift();
+          while (flush.length && performance.now() - flush[0] > 60000)
+            flush.shift();
+          a.finished = final;
+          // Deepgram stays silent until told to flush, at most 20 times a
+          // minute. Voice sentences as they arrive, but keep some flushes for
+          // the replies after this one.
+          if (final || flush.length < 12) {
             if (flush.length >= 20) return a.fail();
+            a.flushes = (a.flushes || 0) + 1;
             flush.push(performance.now());
             json({ type: "Flush" });
           }
@@ -285,9 +303,12 @@ function create(key, emit, Socket = WS) {
           }
           if ((m.context_id || m.contextId || context) !== context) return;
           const audio = m.audio || (m.type === "chunk" && m.data);
+          // ElevenLabs counts from this chunk, Cartesia from the first one.
+          const base = p === "ElevenLabs" ? offset / 24000 : 0;
           if (audio) send("pcm", new Uint8Array(Buffer.from(audio, "base64")));
           if (m.word_timestamps || m.alignment)
-            send("alignment", m.word_timestamps || m.alignment);
+            send("alignment", { ...(m.word_timestamps || m.alignment), base });
+          if (m.type === "Flushed" && (--a.flushes > 0 || !a.finished)) return;
           if (m.done || m.type === "Flushed" || m.is_final || m.isFinal) {
             if (p === "ElevenLabs")
               json({ context_id: context, close_context: true });

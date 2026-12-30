@@ -1,5 +1,6 @@
 import { desktopIcon } from "./icon.mjs";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { execFileSync as run } from "node:child_process";
 import { build } from "esbuild";
@@ -9,16 +10,22 @@ const animation = path.resolve(
     "../Marketing/Youtube/VTubify/tools/vtube_animation",
 );
 const engine = path.resolve(process.env.ZW_ENGINE_DIR || "../Vtubify/engine"),
-  models =
-    process.env.ZW_MODELS_DIR || "../Vtubify/Frontend/platform/public/models";
+  models = path.resolve(process.env.ZW_MODELS_DIR || "models");
+const require = createRequire(import.meta.url);
+const characters = Object.keys(require("../desktop/characters.cjs").defaults);
+const modelFiles = characters.flatMap((id) => [
+  id + ".oac",
+  id + ".cover.webp",
+]);
 for (const [variable, file] of Object.entries({
   ZW_ANIMATION_DIR: path.join(animation, "render/retarget.ts"),
   ZW_ENGINE_DIR: path.join(engine, "node_modules/@vtubify/runtime"),
-  ZW_MODELS_DIR: path.join(models, "yumi.oac"),
+  ZW_MODELS_DIR: modelFiles.map((name) => path.join(models, name)),
 })) {
-  if (!fs.existsSync(file))
+  const missing = [file].flat().find((name) => !fs.existsSync(name));
+  if (missing)
     throw Error(
-      `Missing ${file}. Set ${variable} for a full build (docs/guide.md), or run npm test without these assets.`,
+      `Missing ${missing}. Set ${variable} for a full build (docs/guide.md), or run npm test without these assets.`,
     );
 }
 const cp = (a, b) =>
@@ -200,14 +207,35 @@ cp(".build/hermes/LICENSE", "dist/hermes/LICENSE");
 cp(engine + "/node_modules/fflate/LICENSE", "dist/fflate-LICENSE");
 cp(engine + "/LICENSE", "dist/VTubify-LICENSE");
 cp(engine + "/THIRD_PARTY.md", "dist/VTubify-notices.md");
-for (const name of ["yumi", "mizune"])
-  for (const ext of ["oac", "cover.webp"])
-    cp(models + "/" + name + "." + ext, "dist/" + name + "." + ext);
+for (const name of modelFiles) cp(path.join(models, name), "dist/" + name);
 cp("ui", "dist/ui");
+const flags = "node_modules/circle-flags/";
+const { languages } = require("../desktop/languages.cjs");
+fs.mkdirSync("dist/ui/flags", { recursive: true });
+// The set has no flag for these languages, so use where most speakers live.
+const homes = {
+  en: "us",
+  yue: "hk",
+  kea: "cv",
+  luo: "ke",
+  nso: "za",
+  wo: "sn",
+  ast: "es",
+};
+for (const code of new Set(Object.values(languages).flatMap(Object.keys))) {
+  const file = homes[code] || "language/" + code;
+  const found = [flags + "flags/" + file + ".svg", "ui/flags/auto.svg"].find(
+    (path) => fs.existsSync(path),
+  );
+  // Reading follows the set's links between identical flags.
+  fs.writeFileSync("dist/ui/flags/" + code + ".svg", fs.readFileSync(found));
+}
+cp(flags + "LICENSE.md", "dist/circle-flags-LICENSE.md");
 await build({
   entryPoints: ["ui/panel.mjs"],
   nodePaths: [engine + "/node_modules"],
   outfile: "dist/ui/panel.mjs",
+  external: ["./pdf.min.mjs"],
   bundle: true,
   format: "esm",
 });
@@ -223,6 +251,11 @@ for (const dep of [
   const license = fs.readdirSync(dir).find((file) => /^LICENSE/i.test(file));
   cp(path.join(dir, license), "dist/markdown-licenses/" + dep + ".txt");
 }
+const pdf = "node_modules/pdfjs-dist/";
+for (const file of ["pdf.min.mjs", "pdf.worker.min.mjs"])
+  cp(pdf + "build/" + file, "dist/ui/" + file);
+cp(pdf + "cmaps", "dist/ui/cmaps");
+cp(pdf + "LICENSE", "dist/pdfjs-LICENSE");
 const dsp = "node_modules/@ai-ecoverse/wasm-webrtc-audio-processing/";
 cp(dsp + "dist/webrtc-audio-processing.wasm", "dist/ui/aec.wasm");
 for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.md"])

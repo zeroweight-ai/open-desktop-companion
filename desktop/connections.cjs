@@ -3,6 +3,7 @@ const fs = require("node:fs"),
 const { safeStorage, shell } = require("electron");
 const { AsyncEntry } = require("@napi-rs/keyring");
 const auth = require("./auth.cjs");
+const checkKey = require("./keycheck.cjs");
 const providers = [
   "OpenAI",
   "Claude",
@@ -50,10 +51,7 @@ module.exports = function connections(home, smoke) {
     } catch {}
     return {
       keys,
-      accounts: [
-        ...accounts.filter((p) => data[p]),
-        ...(data.claudeLocal ? ["Claude"] : []),
-      ],
+      accounts: accounts.filter((p) => data[p]),
       models: data.OpenAI?.models || [],
     };
   }
@@ -77,27 +75,25 @@ module.exports = function connections(home, smoke) {
     attempt?.abort();
     attempt = null;
   }
-  async function action(kind, p) {
+  async function action(kind, p, draftKey) {
     if (kind === "status") return status();
     if (kind === "cancel") {
       cancel();
       return;
     }
+    if (kind === "check") {
+      if (smoke) return draftKey === "rejected" ? "invalid" : "ok";
+      // Without a new key, test the saved one so a network blip needs no retyping.
+      const value =
+        draftKey ??
+        (await entry(p)
+          .getPassword()
+          .catch(() => null));
+      return checkKey(p, value);
+    }
     if (smoke || !providers.includes(p)) return false;
     try {
-      if (p === "Claude" && ["connect", "disconnect"].includes(kind)) {
-        cancel();
-        if (kind === "connect") {
-          const controller = (attempt = new AbortController());
-          const result = await require("./claude.cjs").connect(
-            controller.signal,
-          );
-          controller.signal.throwIfAborted();
-          attempt = null;
-          if (result !== "ready") return { claudeError: result };
-        }
-        write({ ...read(), claudeLocal: kind === "connect" });
-      } else if (accounts.includes(p)) {
+      if (accounts.includes(p)) {
         cancel();
         const data = read();
         if (kind === "connect") {

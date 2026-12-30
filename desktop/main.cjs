@@ -20,20 +20,18 @@ const fs = require("node:fs"),
 
 const { MotionWorker } = require("./motion.cjs");
 const motion = new MotionWorker((msg) => {
-  if (msg.kind !== "frames") send("motionStatus", msg.kind);
   if (msg.kind === "ready") {
     if (smoke) {
       console.log("ONNX", msg.providers);
       if (chatOK === "voice") finish();
     }
   } else if (msg.kind === "frames") send("motion", msg);
-  else
-    send(
-      "notice",
-      "CPU animation unavailable. Using audio level for lip sync.",
-    );
+  else if (msg.kind !== "loading")
+    // Lip sync falls back to audio level, so there is nothing for users to do.
+    console.warn("Avatar motion unavailable");
 });
 const chats = require("./chats.cjs");
+const updater = require("./updater.cjs");
 const smoke = process.argv.includes("--smoke");
 if (smoke)
   app.setPath(
@@ -46,7 +44,11 @@ const avatars = require("./avatars.cjs")(home);
 const file = path.join(home, "companion.json");
 let state = {
   positions: {},
-  settings: { character: "yumi", asr: "Deepgram", tts: "Gemini" },
+  settings: {
+    character: Object.keys(profiles.defaults)[0],
+    asr: "Deepgram",
+    tts: "Gemini",
+  },
   history: {},
 };
 if (!smoke && fs.existsSync(file)) {
@@ -56,7 +58,7 @@ if (!smoke && fs.existsSync(file)) {
     fs.renameSync(file, file + ".damaged-" + Date.now());
   }
 }
-state.settings.characters ??= structuredClone(profiles.defaults);
+state.settings.characters = profiles.upgrade(state.settings.characters);
 state.settings.hermes ??= true;
 delete state.settings.acknowledge;
 for (const [role, fallback] of Object.entries({
@@ -68,6 +70,9 @@ for (const [role, fallback] of Object.entries({
   state.settings[role] = fallback;
   if (state.settings.methods) delete state.settings.methods[role];
 }
+// Claude connects with an API key only.
+if (state.settings.llm === "Claude" && state.settings.methods?.llm)
+  state.settings.methods.llm = "key";
 chats.initialize(state, state.settings.character);
 let character = state.settings.incognito
   ? state.settings.character
@@ -120,14 +125,6 @@ function promptAgent(kind, value, signal) {
   });
 }
 function prepareAgent() {
-  if (
-    !smoke &&
-    state.settings.llm === "Claude" &&
-    state.settings.methods?.llm === "account"
-  ) {
-    agent.configure(home, false);
-    return;
-  }
   if (smoke || !state.settings.hermes) agent.warm(home);
   if (!smoke)
     agent.configure(home, state.settings.hermes, state.settings.incognito);
@@ -139,7 +136,7 @@ function persist() {
     fs.renameSync(file + ".tmp", file);
     return true;
   } catch {
-    send("notice", "Unable to save local data.");
+    send("notice", "Couldn’t save your chats. Check your disk space.");
   }
 }
 function send(...args) {
@@ -150,6 +147,39 @@ function pose(...args) {
 }
 const connections = require("./connections.cjs")(home, smoke);
 const { key, entry: ensure } = connections;
+const release = require("../package.json");
+// Squirrel replaces a macOS app only when both versions share a real signature.
+function signed() {
+  if (smoke || !app.isPackaged || process.platform !== "darwin") return false;
+  const bundle = path.resolve(process.execPath, "../../..");
+  const { stderr } = require("node:child_process").spawnSync(
+    "/usr/bin/codesign",
+    ["-dv", bundle],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  return /^TeamIdentifier=(?!not set)/m.test(stderr || "");
+}
+const updates = updater({
+  version: release.version,
+  feed:
+    release.updates.feed +
+    "/update-" +
+    process.platform +
+    "-" +
+    process.arch +
+    ".json",
+  page: release.updates.page,
+  installer: signed() ? require("electron").autoUpdater : null,
+  openPage: (page) => shell.openExternal(page),
+  // quitAndInstall closes the windows itself, so stop background work first.
+  beforeInstall: async () => {
+    await Promise.resolve(shutdown()).catch(() => {});
+  },
+  notify(value) {
+    send("updater", value);
+    tray?.setContextMenu(menu());
+  },
+});
 const options = {
   show: false,
   webPreferences: {
@@ -168,7 +198,8 @@ function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
   const reserve =
     layout === "input"
       ? inputHeight
-      : layout === "full" && panel.isVisible()
+      : // The chat keeps a clear column for the character, except when narrow.
+        layout === "full" && panel.isVisible() && d.width < 890
         ? 136
         : 0;
   const available = Math.max(1, d.height - reserve);
@@ -188,11 +219,8 @@ function avatarBounds(display, position, inputHeight = quick.getSize()[1]) {
   const right = d.x + d.width - width,
     bottom = d.y + available - height;
   return {
-    x: Math.max(d.x, Math.min(right, position?.x ?? right - 20)),
-    y: Math.max(
-      d.y,
-      Math.min(bottom, position?.y ?? d.y + d.height - height - 24),
-    ),
+    x: Math.max(d.x, Math.min(right, position?.x ?? right)),
+    y: Math.max(d.y, Math.min(bottom, position?.y ?? bottom)),
     width,
     height,
   };
@@ -207,6 +235,10 @@ function place(
     state.positions[display.id],
     inputHeight,
   );
+  // The art ends at the waist, so near the bottom of the screen let the
+  // character stand on the edge instead of floating just above it.
+  const floor = avatarBounds(display, null, inputHeight).y;
+  if (floor - bounds.y < 180) bounds.y = floor;
   avatar.setBounds(bounds);
   if (layout === "input")
     quick.setBounds({
@@ -337,11 +369,29 @@ function menu() {
         avatar.showInactive();
       },
     },
-    { label: "Hide", click: hide },
+    { label: "Hide everything", click: hide },
     { type: "separator" },
+    ...(["ready", "available"].includes(updates.state().status)
+      ? [
+          {
+            label:
+              updates.state().status === "ready"
+                ? "Restart to update"
+                : "Download update",
+            click: () => updates.install(),
+          },
+        ]
+      : []),
     { label: "Quit ZeroWeight", click: () => app.quit() },
   ]);
 }
+const macPane =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_";
+const privacyPanes = {
+  microphone: [macPane + "Microphone", "ms-settings:privacy-microphone"],
+  camera: [macPane + "Camera", "ms-settings:privacy-webcam"],
+  screen: [macPane + "ScreenCapture"],
+};
 ipcMain.handle("request", async ({ sender }, kind, v) => {
   if (
     kind === "avatarData" &&
@@ -351,6 +401,8 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
     const token = state.settings.characters[v]?.avatar;
     return token ? avatars.read(token) : null;
   }
+  if (kind === "idle" && sender === avatar.webContents)
+    return profiles.idle(v, state.settings.characters[v]);
   if (sender !== panel.webContents) return;
   if (smoke && kind === "checkBounds") {
     const b = (v === "input" ? quick : panel).getBounds(),
@@ -411,23 +463,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
     await new Promise((r) => setTimeout(r, 120));
     const img = await panel.webContents.capturePage();
     fs.writeFileSync(
-      ".build/" +
-        (v === "chat"
-          ? "empty"
-          : [
-                "keys",
-                "tts",
-                "small",
-                "talk",
-                "messages",
-                "history",
-                "choose",
-                "claude",
-                "light",
-              ].includes(v)
-            ? v
-            : "settings") +
-        ".png",
+      ".build/" + (v === "chat" ? "empty" : v.replace(/[^a-z-]/g, "")) + ".png",
       img.resize({ width: panel.getSize()[0] }).toPNG(),
     );
     return;
@@ -449,12 +485,17 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       smoke,
       connections: status,
       avatarVisible: avatar.isVisible(),
-      motionStatus: motion.meta ? "ready" : motion.child ? "loading" : "error",
+      update: updates.state(),
     };
   }
   if (kind === "voices" && !smoke)
     return require("./voices.cjs")(v, key).catch(() => null);
-  if (kind === "connection") return connections.action(v.kind, v.provider);
+  if (kind === "transcribe" && !smoke)
+    return require("./transcribe.cjs")(v, state.settings.asr, key);
+  if (kind === "connection")
+    return connections.action(v.kind, v.provider, v.key);
+  if (kind === "update")
+    return v === "install" ? updates.install() : updates.check();
   if (kind === "save") {
     const previous = state.settings;
     let files;
@@ -484,6 +525,7 @@ ipcMain.handle("request", async ({ sender }, kind, v) => {
       return false;
     }
     files.commit();
+    pose("idle", profiles.idle(character, v.settings.characters[character]));
     if (
       previous.characters[character]?.avatar !==
         state.settings.characters[character]?.avatar &&
@@ -537,7 +579,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       avatarExtent = v;
       if (!drag) place(screen.getDisplayMatching(avatar.getBounds()));
       if (smoke)
-        console.log("Avatar fitted", loadedCharacter, avatar.getSize());
+        console.log("Avatar fitted", loadedCharacter, avatar.getBounds());
       return;
     }
     const p =
@@ -579,7 +621,10 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     }
     if (kind === "menu") menu().popup();
     if (kind === "broken")
-      send("notice", "Avatar unavailable. Check WebGL2 and model files.");
+      send(
+        "notice",
+        "Your companion couldn’t appear. Quit and reopen ZeroWeight.",
+      );
     if (kind === "singleNod" && smoke) {
       console.log("Rendered nod and recovery from untagged Vietnamese request");
       send("singleNod");
@@ -643,7 +688,15 @@ ipcMain.on("event", ({ sender }, kind, v) => {
     if (["https:", "http:"].includes(url.protocol))
       shell
         .openExternal(url.href)
-        .catch(() => send("notice", "Could not open link."));
+        .catch(() => send("notice", "Couldn’t open that link."));
+  }
+  // Only these panes can be opened, and only by name.
+  if (kind === "privacy" && Object.hasOwn(privacyPanes, v)) {
+    const pane = privacyPanes[v][process.platform === "win32" ? 1 : 0];
+    if (pane)
+      shell
+        .openExternal(pane)
+        .catch(() => send("notice", "Open your system’s privacy settings."));
   }
   if (kind === "answer" && question && v.token === question.token)
     question.finish(v.reply);
@@ -751,10 +804,11 @@ async function verify([name, count, total, point]) {
   console.log("WebGL", name, count, total);
   if (!count || count >= total) return app.exit(1);
   models++;
-  if (models === 1) {
-    character = "mizune";
+  const builtins = Object.keys(profiles.defaults);
+  if (models < builtins.length) {
+    character = builtins[models];
     load();
-  } else if (models === 2) {
+  } else if (models === builtins.length) {
     character = Object.keys(state.settings.characters).find(
       (id) => state.settings.characters[id].avatar,
     );
@@ -763,7 +817,7 @@ async function verify([name, count, total, point]) {
   } else finish();
 }
 async function finish() {
-  if (models === 3 && chatOK) {
+  if (models > Object.keys(profiles.defaults).length && chatOK) {
     if (chatOK === "typed") {
       send("checkVisibility");
       return;
@@ -806,6 +860,11 @@ async function finish() {
     )
       throw Error("Microphone dot still visible");
     open();
+    arrange("full");
+    const seat = avatar.getBounds(),
+      floor = panel.getBounds();
+    if (seat.y + seat.height !== floor.y + floor.height)
+      throw Error("Avatar floats above the bottom of the chat");
     if (!app.isPackaged) {
       for (const [win, id] of [
         [avatar, "avatar"],
@@ -849,15 +908,20 @@ async function finish() {
     app.quit();
   }
 }
-app.on("before-quit", (event) => {
-  if (quitting) return;
+function shutdown() {
   quitting = true;
+  updates.stop();
   connections.cancel();
   agent.quit();
   motion.quit();
-  if (radio) {
+  return radio?.({ kind: "reset" });
+}
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  const closing = shutdown();
+  if (closing) {
     event.preventDefault();
-    radio({ kind: "reset" }).finally(() => app.quit());
+    closing.finally(() => app.quit());
   }
 });
 app.on("activate", () => {
@@ -970,7 +1034,7 @@ else
       minHeight: 470,
       title: "ZeroWeight",
       icon: path.join(__dirname, "../dist/ui/app-icon.png"),
-      backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0b0f" : "#faf7f3",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#161413" : "#ffffff",
       autoHideMenuBar: true,
     });
     place();
@@ -1025,7 +1089,10 @@ else
       !globalShortcut.register("CommandOrControl+Shift+Space", () => open())
     )
       panel.webContents.once("did-finish-load", () =>
-        send("notice", "Shortcut in use. Open chat from the tray."),
+        send(
+          "notice",
+          "Another app uses the open-chat shortcut. Click your companion instead.",
+        ),
       );
     app.on("second-instance", () => open());
     for (const ev of ["display-removed", "display-metrics-changed"])
@@ -1037,5 +1104,6 @@ else
       });
     for (const ev of ["suspend", "lock-screen", "user-did-resign-active"])
       powerMonitor.on(ev, sleep);
+    if (app.isPackaged && !smoke) updates.start();
     if (smoke) setTimeout(() => app.exit(1), 50000);
   });

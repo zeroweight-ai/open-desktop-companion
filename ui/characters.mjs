@@ -1,7 +1,11 @@
 import profiles from "../desktop/characters.cjs";
 import { readOac } from "@vtubify/format";
 import { unzipSync } from "fflate";
-import { chooseVoice } from "./voices.mjs";
+import { idles } from "./idles.mjs";
+import { voiceSection } from "./voices.mjs";
+import { growing } from "./growing.mjs";
+import { confirmAction } from "./confirm.mjs";
+import { voiceDefaults } from "./providers.mjs";
 
 const $ = (id) => document.getElementById(id);
 async function inspect(file) {
@@ -46,19 +50,32 @@ async function inspect(file) {
   return { bytes, cover, name: model.meta.name || file.name.slice(0, -4) };
 }
 
-export function characterEditor({ audio, providers, hasKey, draftKey }) {
-  const dialog = $("profileDialog"),
-    form = $("profileForm"),
+export function characterEditor({
+  audio,
+  providers,
+  hasKey,
+  draftKey,
+  setKey,
+  error,
+  changed,
+  save,
+}) {
+  const form = $("profileForm"),
     file = $("profileFile"),
-    provider = $("profileProvider"),
-    voice = $("profileVoice"),
-    error = $("profileError");
+    notes = [$("profilePrompt"), $("profileKnowledge")].map(growing);
   let settings,
     uploads,
     id,
     draft,
     bytes,
+    dirty = false,
     revision = 0;
+  const idle = $("profileIdle");
+  for (const [key, { name }] of Object.entries(idles))
+    idle.add(new Option(name, key));
+  const describeIdle = () =>
+    ($("idleAbout").textContent = idles[idle.value]?.about || "");
+  idle.onchange = describeIdle;
   function draw(selected) {
     const list = $("characterList"),
       select = $("character");
@@ -71,6 +88,7 @@ export function characterEditor({ audio, providers, hasKey, draftKey }) {
         info = document.createElement("span"),
         detail = document.createElement("small");
       row.type = "button";
+      row.dataset.id = key;
       img.src = profiles.portrait(key, p);
       img.alt = "";
       detail.textContent = p.voice
@@ -83,55 +101,47 @@ export function characterEditor({ audio, providers, hasKey, draftKey }) {
     }
     select.value = selected;
   }
-  function drawVoice() {
-    const p = provider.value;
-    voice.hidden = !p;
-    voice.disabled = !p || !hasKey(p);
-    voice.textContent = voice.disabled
-      ? "Add a " + p + " key in API keys"
-      : draft.voice?.name || "Choose voice";
-  }
-  provider.replaceChildren(
-    new Option("Use default voice", ""),
-    ...providers.map((p) => new Option(p, p)),
-  );
-  provider.onchange = () => {
-    delete draft.voice;
-    drawVoice();
-  };
-  voice.onclick = () => {
-    const p = provider.value;
-    chooseVoice(
-      audio,
-      p,
-      draftKey(p),
-      draft.voice?.id || settings.voices[p],
-      ({ id, name }) => {
-        draft.voice = { provider: p, id, name };
-        drawVoice();
+  const voices = voiceSection({
+    audio,
+    providers,
+    hasKey,
+    draftKey,
+    setKey(p, key) {
+      setKey(p, key);
+      dirty = true;
+    },
+    defaults: () =>
+      profiles.defaultVoice(settings, id) || {
+        provider: settings.tts,
+        id: settings.voices[settings.tts] || voiceDefaults[settings.tts],
       },
-    );
-  };
+    select(voice) {
+      draft.voice = voice;
+      dirty = true;
+    },
+  });
   function edit(key) {
     revision++;
     form.reset();
     id = key || crypto.randomUUID();
     draft = { ...settings.characters[id] };
     bytes = undefined;
-    error.textContent = "";
-    $("profileTitle").textContent = key ? "Edit character" : "New character";
+    dirty = false;
+    $("profileTitle").textContent = draft.name || "New character";
     $("profileName").value = draft.name || "";
     $("profilePrompt").value = draft.prompt || "";
     $("profileKnowledge").value = draft.knowledge || "";
+    idle.value = profiles.idle(id, draft);
+    describeIdle();
     $("profileCover").src = key ? profiles.portrait(id, draft) : "mark.png";
     $("profileFilename").textContent =
-      draft.filename ||
-      (key ? "Built-in avatar" : "Choose an OAC file up to 100 MB");
-    provider.value = draft.voice?.provider || "";
-    drawVoice();
+      draft.filename || (key ? "Built in" : "Choose an .oac file up to 100 MB");
     $("applyProfile").disabled = false;
-    dialog.showModal();
-    dialog.scrollTop = 0;
+    form.hidden = false;
+    voices.open(draft.voice);
+    changed();
+    for (const note of notes) note.collapse();
+    $("profileTitle").focus();
   }
   $("addCharacter").onclick = () => edit();
   file.onchange = async () => {
@@ -139,7 +149,7 @@ export function characterEditor({ audio, providers, hasKey, draftKey }) {
     if (!selected) return;
     const attempt = ++revision;
     $("applyProfile").disabled = true;
-    error.textContent = "";
+    error("");
     $("profileFilename").textContent = "Checking avatar…";
     try {
       const preview = await inspect(selected);
@@ -161,41 +171,81 @@ export function characterEditor({ audio, providers, hasKey, draftKey }) {
       if (attempt === revision) $("applyProfile").disabled = false;
     }
   };
-  $("cancelProfile").onclick = () => dialog.close();
-  dialog.onclose = () => {
-    if (dialog.open) return;
+  function close() {
+    if (form.hidden) return;
+    const row = id;
     revision++;
+    dirty = false;
     bytes = draft = undefined;
     form.reset();
-  };
-  form.onsubmit = (e) => {
+    form.hidden = true;
+    voices.close();
+    changed();
+    $("characterList").querySelector(`[data-id="${row}"]`)?.focus();
+  }
+  // Resolves to false when the user wants to keep editing.
+  async function leave() {
+    if (voices.creating) {
+      error("Your voice is still being created. This takes a moment.");
+      return false;
+    }
+    if (
+      dirty &&
+      !(await confirmAction(
+        "Discard changes to " +
+          ($("profileName").value.trim() || "this character") +
+          "?",
+        "Your edits haven’t been saved.",
+        "Discard changes",
+      ))
+    )
+      return false;
+    close();
+    return true;
+  }
+  form.addEventListener("input", () => {
+    dirty = true;
+    error("");
+  });
+  $("cancelProfile").onclick = leave;
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    if ($("applyProfile").disabled) return;
+    if ($("applyProfile").disabled || voices.creating) return;
+    const fail = (text, field) => {
+      error(text);
+      field.focus();
+    };
     const name = $("profileName").value.trim();
-    if (!name) return (error.textContent = "Enter a character name.");
     if (!settings.characters[id] && !bytes)
-      return (error.textContent = "Choose a valid .oac avatar first.");
-    if (provider.value && !draft.voice)
-      return (error.textContent = "Choose a voice or use the default voice.");
+      return fail("Choose an .oac avatar file.", file);
+    if (!name) return fail("Enter a name.", $("profileName"));
     settings.characters[id] = {
       ...draft,
       name,
       prompt: $("profilePrompt").value.trim(),
       knowledge: $("profileKnowledge").value.trim(),
+      idle: idle.value,
     };
     if (bytes) uploads[id] = bytes;
     draw($("character").value);
-    dialog.close();
+    if (!(await save())) return;
+    uploads = {};
+    close();
   };
   return {
+    get editing() {
+      return !form.hidden;
+    },
     open(edit) {
       settings = edit;
       uploads = {};
       draw(edit.character);
     },
     uploads: () => uploads,
+    leave,
+    hide: close,
     close() {
-      dialog.close();
+      close();
       uploads = settings = undefined;
     },
   };

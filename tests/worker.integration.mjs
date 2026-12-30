@@ -104,7 +104,7 @@ test("Hermes AIAgent executes a real file tool, follows up and streams a final a
   );
   assert.deepEqual(
     events.filter((e) => e.kind === "done").map((e) => e.id),
-    [12, 13, 14, 15, 16, 17, 18, 19],
+    [12, 13, 14, 15, 16, 30, 31, 32, 33, 17, 18, 19],
   );
   assert.equal(
     events

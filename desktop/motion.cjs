@@ -28,6 +28,8 @@ function retarget(history, meta, packet) {
   return frames;
 }
 
+const styles = ["neutral", "happy", "sad", "angry"];
+
 class MotionWorker {
   constructor(send, root = path.join(__dirname, "../dist")) {
     this.send = send;
@@ -82,7 +84,7 @@ class MotionWorker {
       }
     });
   }
-  push({ id, pcm, rate, preview, end, stop }) {
+  push({ id, pcm, rate, preview, end, stop, style = "neutral" }) {
     if (stop) {
       if (id === this.active) this.cancel();
       return;
@@ -93,7 +95,8 @@ class MotionWorker {
       !Number.isInteger(rate) ||
       rate < 8000 ||
       rate > 192000 ||
-      pcm.length > rate
+      pcm.length > rate ||
+      !styles.includes(style)
     )
       return;
     if (id === this.failedId) return;
@@ -110,8 +113,14 @@ class MotionWorker {
     }
     const data = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     this.child.stdin.write(
-      JSON.stringify({ id, pcm: data.toString("base64"), rate, preview, end }) +
-        "\n",
+      JSON.stringify({
+        id,
+        pcm: data.toString("base64"),
+        rate,
+        preview,
+        end,
+        style,
+      }) + "\n",
     );
   }
   cancel() {

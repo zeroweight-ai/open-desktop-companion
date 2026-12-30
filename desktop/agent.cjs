@@ -8,10 +8,38 @@ const direct = {
   DeepSeek: { base: "https://api.deepseek.com", model: "deepseek-flash" },
 };
 
-function imageParts({ images = [], frame, frameSource }) {
+// Anthropic's image format.
+function contentBlock(part) {
+  if (part.type === "text") return part;
+  return {
+    type: "image",
+    source: {
+      type: "base64",
+      media_type: "image/jpeg",
+      data: part.image_url.url.split(",")[1],
+    },
+  };
+}
+
+// Replies use the least thinking the model accepts, so they start quickly.
+// Hermes raises this to medium once a task starts using tools.
+function thinking({ provider = "OpenAI", method, model = "" }) {
+  if (direct[provider]) return "none";
+  // The API key route uses a model without thinking levels.
+  if (provider !== "OpenAI" || method !== "account") return;
+  // Newer models reject "none". Every thinking model accepts "low".
+  return /^gpt-(5\.[1-6]|6-(sol|luna))(?!.*codex)/.test(model) ? "none" : "low";
+}
+function messageParts({ images = [], files = [], frame, frameSource }) {
   if (!Array.isArray(images) || images.length + Number(!!frame) > 5)
     throw Error();
-  const parts = [],
+  if (
+    !Array.isArray(files) ||
+    files.length > 5 ||
+    files.some((text) => typeof text !== "string" || text.length > 110000)
+  )
+    throw Error();
+  const parts = files.map((text) => ({ type: "text", text })),
     ids = new Set();
   for (const { id, url } of images) {
     if (
@@ -106,9 +134,8 @@ function stop() {
 }
 async function run(req, home, key, send, demo, prompt) {
   stop();
-  const cli = !demo && req.provider === "Claude" && req.method === "account";
-  const full = !cli && req.hermes !== false && !demo;
-  if (!full && !cli) warm(home);
+  const full = req.hermes !== false && !demo;
+  if (!full) warm(home);
   const controller = (active = new AbortController());
   const timer = setTimeout(
     () => {
@@ -118,10 +145,10 @@ async function run(req, home, key, send, demo, prompt) {
         pending = null;
       }
     },
-    full ? 900000 : cli ? 180000 : 60000,
+    full ? 900000 : 60000,
   );
   let seq = 0,
-    refinePending = !demo && !cli && req.source === "voice";
+    refinePending = !demo && req.source === "voice";
   const emit = dialogue(
     (kind, text) => {
       if (active !== controller) return;
@@ -142,25 +169,17 @@ async function run(req, home, key, send, demo, prompt) {
         req.frame.length > 4000000)
     )
       throw Error();
-    const parts = imageParts(req);
+    const parts = messageParts(req);
     const instructions =
       require("./characters.cjs").instructions(req.profile) + promptFor();
     if (!req.private && /^[a-f0-9-]{36}$/i.test(req.chatId))
       req = { ...req, cacheKey: "zw-" + req.chatId };
-    if (cli) {
-      await require("./claude.cjs").run(
-        { ...req, parts, instructions },
-        controller.signal,
-        emit,
-      );
-      return;
-    }
     const route = direct[req.provider];
     if (route && req.method === "account")
-      return emit("auth", "Use an API key for this provider.");
+      return emit("auth", "This service needs an API key.");
     if (full) {
       await hermes.run(
-        { ...req, instructions, parts, route },
+        { ...req, instructions, parts, route, thinking: thinking(req) },
         home,
         key,
         emit,
@@ -184,7 +203,8 @@ async function run(req, home, key, send, demo, prompt) {
     });
     if (demo) {
       if (req.simulateTool) {
-        await new Promise((resolve) => setTimeout(resolve, 1900));
+        emit("tool", "browser");
+        await new Promise((resolve) => setTimeout(resolve, 2900));
         emit("delta", "Để mình ");
         emit("delta", "mở nhạc cho bạn nghe hen.");
         emit("tool", "browser");
@@ -204,7 +224,10 @@ async function run(req, home, key, send, demo, prompt) {
     }
     emit("done");
   } catch {
-    emit("error", "The agent stopped or timed out. Retry when ready.");
+    emit(
+      "error",
+      "The reply didn’t finish. Check your internet, then try again.",
+    );
   } finally {
     clearTimeout(timer);
     if (active === controller) active = null;
@@ -215,7 +238,8 @@ async function streamChat(req, body, key, signal, emit, parts = []) {
   const plan = provider === "OpenAI" && req.method === "account";
   const router = provider === "OpenRouter";
   const secret = await key(provider, req.method).catch(() => null);
-  if (!secret) return emit("auth", "Reconnect your chat provider in Settings.");
+  if (!secret)
+    return emit("auth", "Your AI service needs to be connected again.");
   if (parts.length) {
     const last = body.messages.at(-1);
     last.content = [{ type: "text", text: last.content }, ...parts];
@@ -231,7 +255,7 @@ async function streamChat(req, body, key, signal, emit, parts = []) {
     body.max_tokens = 8192;
     const last = body.messages.at(-1);
     if (Array.isArray(last.content))
-      last.content = last.content.map(require("./claude.cjs").contentBlock);
+      last.content = last.content.map(contentBlock);
     // Do not pay to cache one-off images or transcription edits.
     if (!req.private && body.messages.length > 1) {
       if (!parts.length) body.cache_control = { type: "ephemeral" };
@@ -257,6 +281,7 @@ async function streamChat(req, body, key, signal, emit, parts = []) {
   } else if (plan) {
     url = "https://api.openai.com/v1/responses";
     body.model = req.model;
+    body.reasoning = { effort: thinking(req) };
     body.instructions = body.messages.shift().content;
     body.input = body.messages.map((m) => ({
       ...m,
@@ -291,15 +316,15 @@ async function streamChat(req, body, key, signal, emit, parts = []) {
   if (res.status === 401)
     return emit(
       "auth",
-      provider + " rejected the connection. Update your credentials.",
+      provider + " didn’t accept your sign-in or key. Connect it again.",
     );
   if (!res.ok)
     return emit(
       "error",
-      provider +
-        " returned " +
-        res.status +
-        ". Check your connection and quota.",
+      [402, 429].includes(res.status)
+        ? provider +
+            " says you’ve reached a usage limit. Check your plan or billing there."
+        : provider + " isn’t responding right now. Try again in a moment.",
     );
   let buf = "",
     done = false,
@@ -403,6 +428,7 @@ Do not add requests, permissions or facts. Leave uncertain wording unchanged.`,
 }
 
 module.exports = {
+  thinking,
   pid: () => worker?.pid,
   warm,
   configure,

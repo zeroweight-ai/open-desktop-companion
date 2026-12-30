@@ -40,6 +40,7 @@ test(
               pcm: data.slice(pos, pos + block),
               preview: true,
               end: pos + block >= data.length,
+              style: pos < data.length / 2 ? "neutral" : "happy",
             });
           }
         } else {

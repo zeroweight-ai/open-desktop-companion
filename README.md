@@ -33,20 +33,20 @@ Try changing a conversation rule in [ui/core.mjs](ui/core.mjs) and running `node
 
 ## Run the app
 
-Check the [full build prerequisites](docs/guide.md#build-and-verify) before running setup. The [user guide](docs/guide.md#run-the-companion) covers Claude Code sign-in, hands-free voice chat, image attachments and privacy controls.
+Check the [full build prerequisites](docs/guide.md#build-and-verify) before running setup. The [user guide](docs/guide.md#run-the-companion) covers connecting an AI service, hands-free voice chat, image attachments and privacy controls.
 
-**Before connecting a provider**, review [data sharing and costs](docs/guide.md#data-credentials-and-costs). Hermes Agent is enabled by default and can edit files and run commands with your OS permissions. Turn it off under **Settings → General → Hermes Agent** for chat only.
+**Before connecting a provider**, review [data sharing and costs](docs/guide.md#data-credentials-and-costs). Hermes Agent can edit files and run commands with your OS permissions. Setup asks whether to allow it. Change it anytime under **Settings → General → Do tasks on this computer**.
 
 ## Find your way around
 
-| Directory | Contents |
-| --- | --- |
-| [desktop](desktop/) | Electron main process, preload bridge, credentials and provider connections |
-| [ui](ui/) | Chat panel, avatar renderer, audio capture and playback timing |
-| [workers](workers/) | Python workers for Hermes and speech-driven motion |
-| [scripts](scripts/) | Build, packaging, replay and opt-in provider checks |
-| [tests](tests/) | Standalone tests and full runtime integration tests |
-| [docs](docs/) | [Architecture](docs/guide.md#architecture-and-boundaries), [design goals](docs/ZeroWeight-Desktop-Spec.md) and [verification history](docs/VERIFICATION.md) |
+| Directory           | Contents                                                                                                                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [desktop](desktop/) | Electron main process, preload bridge, credentials and provider connections                                                                                 |
+| [ui](ui/)           | Chat panel, avatar renderer, audio capture and playback timing                                                                                              |
+| [workers](workers/) | Python workers for Hermes and speech-driven motion                                                                                                          |
+| [scripts](scripts/) | Build, packaging, replay and opt-in provider checks                                                                                                         |
+| [tests](tests/)     | Standalone tests and full runtime integration tests                                                                                                         |
+| [docs](docs/)       | [Architecture](docs/guide.md#architecture-and-boundaries), [design goals](docs/ZeroWeight-Desktop-Spec.md) and [verification history](docs/VERIFICATION.md) |
 
 ## Community
 

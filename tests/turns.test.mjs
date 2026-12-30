@@ -346,3 +346,105 @@ test("long chats reuse the same history prefix across several turns", () => {
   assert.ok(c.modelHistory().length <= 40);
   assert.equal(c.modelHistory().at(-1).text, "48");
 });
+
+function stoppable(over = {}) {
+  const helper = mic();
+  const notices = [];
+  helper.a.ui.notice = (t) => notices.push(t);
+  helper.a.mic.node = {
+    port: { postMessage() {}, close() {} },
+    disconnect() {},
+  };
+  Object.assign(helper.a.mic, over);
+  return { ...helper, notices };
+}
+test("stopping after only background noise ends without a message", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const old = stoppable({ last: performance.now() - 5000 });
+  old.a.finishListening();
+  assert.equal(old.a.mic, null);
+  const recent = stoppable({ last: performance.now() });
+  recent.a.finishListening();
+  t.mock.timers.tick(1500);
+  assert.equal(recent.a.mic, null);
+  const failed = stoppable({ last: performance.now() });
+  failed.a.finishListening();
+  failed.send("error", "Connection closed");
+  assert.equal(failed.a.mic, null);
+  for (const { notices, turns, drafts } of [old, recent, failed])
+    assert.deepEqual([notices, turns, drafts], [[], [], []]);
+});
+test("stopping sends words the service never finalized", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { a, send, turns, notices } = stoppable({ last: performance.now() });
+  send("partial", "xin chào");
+  a.finishListening();
+  t.mock.timers.tick(2600);
+  assert.deepEqual(turns, ["xin chào"]);
+  assert.deepEqual(notices, []);
+  assert.equal(a.mic, null);
+});
+test("a request cut short is closed for the model, and time gaps are visible", () => {
+  const closed = /ended before it was finished and is now closed/;
+  for (const end of ["stop", "quit"]) {
+    let c = new Conversation();
+    const id = c.start("mở nhạc lofi", "text");
+    c.accept({ id, seq: 1, kind: "delta", text: "Để mình mở nhạc" });
+    if (end === "stop") c.stop();
+    else {
+      // The app closed in the middle, so no outcome was ever saved.
+      const rows = structuredClone(c.rows);
+      c = new Conversation();
+      c.rows = rows;
+    }
+    c.rows[0].at -= 3 * 3600 * 1000;
+    c.start("xin chào", "text");
+    const history = c.modelHistory();
+    assert.match(history[0].text, closed);
+    assert.match(history[0].text, /The next message came 3 hours later/);
+    assert.equal(history.at(-1).text, "xin chào");
+    assert.equal(c.rows[0].text, "mở nhạc lofi");
+  }
+  const c = new Conversation();
+  const id = c.start("Hi", "text");
+  c.accept({ id, seq: 1, kind: "delta", text: "Hello" });
+  c.accept({ id, seq: 2, kind: "done" });
+  c.start("Thanks", "text");
+  assert.equal(c.modelHistory()[0].text, "Hi");
+});
+test("greetings are never answered with a waiting phrase", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [text, count] of [
+    ["xin chào", 0],
+    ["Hi there!", 0],
+    ["hey play some music", 1],
+    ["chào, mở nhạc đi", 1],
+  ]) {
+    const c = new Conversation(),
+      shown = [];
+    c.start(text, "text");
+    c.waitForReply(text, (t) => shown.push(t));
+    t.mock.timers.tick(9000);
+    assert.equal(shown.filter(Boolean).length, count, text);
+    if (!count) assert.equal(c.rows.length, 1);
+  }
+});
+
+test("speaking holds through pauses and ends with the audio", () => {
+  const { a } = mic();
+  assert.equal(a.speaking, false);
+  const ctx = { currentTime: 1 };
+  a.out = { ctx, until: 3 };
+  assert.equal(a.speaking, false, "still being prepared");
+  a.out.playing = true;
+  for (const time of [1, 2, 3, 3.5]) {
+    ctx.currentTime = time;
+    assert.equal(a.speaking, true);
+  }
+  ctx.currentTime = 4;
+  assert.equal(a.speaking, false, "waiting for more speech");
+  a.out.until = 6;
+  assert.equal(a.speaking, true);
+  a.out = null;
+  assert.equal(a.speaking, false);
+});

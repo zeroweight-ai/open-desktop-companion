@@ -1,3 +1,4 @@
+import { keyPages } from "./providers.mjs";
 const $ = (id) => document.getElementById(id);
 const builtins = {
   Gemini:
@@ -9,119 +10,248 @@ const builtins = {
       .split(" ")
       .map((name) => ({ name, id: "aura-2-" + name.toLowerCase() + "-en" })),
 };
-export function chooseVoice(audio, provider, draftKey, current, select) {
-  const dialog = $("voicePicker"),
+// The voice card on a character's page and the list that opens beneath it.
+export function voiceSection({
+  audio,
+  providers,
+  hasKey,
+  draftKey,
+  setKey,
+  defaults, // The voice used when a character has none of its own.
+  select,
+}) {
+  const section = $("profileVoices"),
+    picker = $("voicePicker"),
     search = $("voiceSearch"),
     filter = $("voiceFilter"),
-    form = $("newVoice");
-  const gemini = provider === "Gemini",
-    remote = provider !== "Deepgram";
-  const items = new Map((builtins[provider] || []).map((v) => [v.id, v]));
-  const ask = (options) =>
-    window.zw.ask("voices", { provider, draftKey, ...options });
-  let loading = false,
+    form = $("newVoice"),
+    status = $("previewStatus");
+  let voice, // { provider, id, name }, or undefined for the default
+    provider,
+    items = new Map(),
+    session = 0, // invalidates replies for a list that is no longer shown
+    loading = false,
     failed = false,
-    cloning = false;
-  const active = () => dialog.open && dialog.onclose === cleanup;
-  const status = $("previewStatus");
-  let preview, previewButton;
-  function updateButton(button, v) {
-    const playing = preview?.id === v.id;
-    if (playing) previewButton = button;
+    cloning = false,
+    creating = false,
+    preview;
+
+  const nameOf = (v) =>
+    v.name ||
+    builtins[v.provider]?.find((item) => item.id === v.id)?.name ||
+    v.provider;
+  const effective = () => voice || defaults();
+
+  /* Previews. The card and the list share one player. */
+  const same = (a, b) => a?.id === b?.id && a?.provider === b?.provider;
+  function mark(button, v) {
+    const playing = !!preview && same(preview, v);
+    button.voice = v;
     button.dataset.playing = playing;
-    button.title = (playing ? "Stop preview of " : "Play preview of ") + v.name;
+    button.title = (playing ? "Stop " : "Play ") + nameOf(v);
     button.setAttribute("aria-label", button.title);
   }
-  function stopPreview() {
-    if (preview) audio.stopOutput();
-    status.textContent = "";
+  function markAll() {
+    for (const button of section.querySelectorAll(".voicePreview"))
+      if (button.voice) mark(button, button.voice);
   }
-  function play(v, button) {
-    const same = preview?.id === v.id;
-    stopPreview();
-    if (same) return;
+  function stop() {
+    if (!preview) return;
+    preview = undefined;
+    audio.stopOutput();
+    markAll();
+  }
+  function play({ voice: v }) {
+    const again = preview && same(preview, v);
+    stop();
+    status.textContent = "";
+    if (again) return;
     preview = v;
-    updateButton(button, v);
+    markAll();
     try {
       audio.testVoice(
         {
-          tts: provider,
+          tts: v.provider,
           method: "key",
-          voices: { [provider]: v.id },
-          testKey: draftKey,
+          voices: { [v.provider]: v.id },
+          testKey: draftKey(v.provider),
         },
         (phase, detail) => {
           if (preview !== v || phase === "playing") return;
           preview = undefined;
-          updateButton(previewButton, v);
+          markAll();
           status.textContent = detail || "";
         },
       );
     } catch {
-      stopPreview();
       preview = undefined;
-      updateButton(button, v);
-      status.textContent = "Could not start playback. Check your audio output.";
+      markAll();
+      status.textContent =
+        "Couldn’t play sound. Check your speakers, then try again.";
     }
   }
-  function cleanup() {
-    if (dialog.open) return;
-    stopPreview();
-    dialog.oncancel = null;
-    form.reset();
-    for (const id of [
-      "dismissVoice",
-      "addVoice",
-      "backVoices",
-      "bySample",
-      "byId",
-      "reloadVoices",
-    ])
-      $(id).onclick = null;
-    search.oninput = filter.onchange = form.onsubmit = dialog.onclose = null;
-    $("voiceList").replaceChildren();
+  section.addEventListener("click", (event) => {
+    const button = event.target.closest(".voicePreview");
+    if (button) play(button);
+  });
+
+  function drawCard() {
+    const v = effective();
+    mark($("playVoice"), v);
+    $("playVoice").disabled = !hasKey(v.provider);
+    $("voiceName").textContent = voice ? nameOf(v) : "Default voice";
+    $("voiceService").textContent = !hasKey(v.provider)
+      ? v.provider + " needs a key"
+      : voice
+        ? v.provider
+        : nameOf(v) + " from " + v.provider;
+    $("useDefaultVoice").hidden = !voice;
   }
   function choose(v) {
-    stopPreview();
+    stop();
+    voice = v;
     select(v);
-    dialog.close();
+    collapse();
+    drawCard();
+    $("profileVoice").focus();
   }
+  $("useDefaultVoice").onclick = () => choose(undefined);
+
+  /* The list */
+  function collapse() {
+    session++;
+    picker.hidden = true;
+    form.reset();
+    $("voiceKey").value = "";
+    $("voiceList").replaceChildren();
+    $("profileVoice").textContent = "Change";
+    $("profileVoice").setAttribute("aria-expanded", "false");
+  }
+  $("profileVoice").onclick = () => {
+    if (creating) return;
+    stop();
+    if (!picker.hidden) return collapse();
+    picker.hidden = false;
+    $("profileVoice").textContent = "Close";
+    $("profileVoice").setAttribute("aria-expanded", "true");
+    show(effective().provider);
+    section.scrollIntoView({ block: "start" });
+  };
+  function show(p) {
+    stop();
+    session++;
+    provider = p;
+    items = new Map((builtins[p] || []).map((v) => [v.id, v]));
+    loading = failed = false;
+    search.value = $("voiceKey").value = "";
+    filter.value = "all";
+    status.textContent = "";
+    $("voiceKeyError").textContent = "";
+    $("voiceServices").replaceChildren(
+      ...providers.map((name) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = name;
+        button.setAttribute("aria-pressed", name === p);
+        button.onclick = () => {
+          show(name);
+          $("voiceServices").querySelector('[aria-pressed="true"]').focus();
+        };
+        return button;
+      }),
+    );
+    const usable = hasKey(p),
+      remote = p !== "Deepgram";
+    form.hidden = true;
+    $("voiceServices").hidden = false;
+    $("voiceKeyForm").hidden = usable;
+    $("voiceKeyForm").querySelector("label").textContent = p + " key";
+    $("browseVoices").hidden = !usable;
+    filter.hidden = $("addVoice").hidden = !remote;
+    if (!usable) return;
+    if (remote) load();
+    else render();
+  }
+  $("getVoiceKey").onclick = () => window.zw.send("link", keyPages[provider]);
+  $("voiceKey").oninput = () => ($("voiceKeyError").textContent = "");
+  $("voiceKeyForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const p = provider,
+      mine = session,
+      key = $("voiceKey").value.trim(),
+      button = $("voiceKeyForm").querySelector(".primary");
+    if (button.ariaBusy === "true") return;
+    const fail = (text) => {
+      $("voiceKeyError").textContent = text;
+      $("voiceKey").focus();
+    };
+    if (!key) return fail("Paste your " + p + " key.");
+    button.ariaBusy = "true";
+    button.textContent = "Checking…";
+    const result = await window.zw
+      .ask("connection", { kind: "check", provider: p, key })
+      .catch(() => "offline");
+    button.ariaBusy = "false";
+    button.textContent = "Show voices";
+    if (mine !== session) return;
+    if (result === "invalid")
+      return fail(
+        p + " didn’t accept this key. Copy it again and paste the whole key.",
+      );
+    if (result !== "ok")
+      return fail(
+        "Couldn’t reach " + p + ". Check your internet, then try again.",
+      );
+    setKey(p, key);
+    drawCard();
+    show(p);
+    search.focus();
+  };
   function render() {
     const query = search.value.trim().toLowerCase();
-    const list = $("voiceList");
+    const list = $("voiceList"),
+      chosen = effective();
     list.setAttribute("aria-busy", loading);
     list.replaceChildren();
-    for (const v of items.values()) {
-      const type = v.custom ? "custom" : "system";
+    for (const item of items.values()) {
+      const type = item.custom ? "custom" : "system";
       if (filter.value !== "all" && filter.value !== type) continue;
-      if (![v.name, v.detail, v.id].join(" ").toLowerCase().includes(query))
+      if (
+        ![item.name, item.detail, item.id]
+          .join(" ")
+          .toLowerCase()
+          .includes(query)
+      )
         continue;
+      const v = { provider, id: item.id, name: item.name };
       const row = $("voiceRow").content.firstElementChild.cloneNode(true);
       const choice = row.querySelector(".voiceChoice");
-      const button = row.querySelector(".voicePreview");
-      updateButton(button, v);
-      button.onclick = () => play(v, button);
-      choice.setAttribute("aria-pressed", v.id === current);
+      mark(row.querySelector(".voicePreview"), v);
+      choice.setAttribute("aria-pressed", same(v, chosen));
       choice.title = v.id;
       choice.querySelector("span").textContent = v.name;
       choice.querySelector("small").textContent = [
-        v.custom ? "Custom" : "System",
-        v.detail,
+        item.custom ? "My voice" : "",
+        item.detail,
       ]
         .filter(Boolean)
         .join(" · ");
       choice.onclick = () => choose(v);
-      if (v.id === current) list.prepend(row);
+      if (same(v, chosen)) list.prepend(row);
       else list.append(row);
     }
     $("voiceStatus").textContent = failed
-      ? "Couldn’t load the full library. Check your key and voice permissions."
-      : loading || list.childElementCount
-        ? ""
-        : "No matching voices.";
+      ? "Couldn’t load every voice. Check your key, then try again."
+      : loading
+        ? "Loading voices…"
+        : list.childElementCount
+          ? ""
+          : "No matching voices.";
     $("reloadVoices").hidden = !failed;
   }
   async function load() {
+    const mine = session,
+      ask = { provider, draftKey: draftKey(provider) };
     loading = true;
     failed = false;
     render();
@@ -129,8 +259,8 @@ export function chooseVoice(audio, provider, draftKey, current, select) {
       let cursor;
       const seen = new Set();
       do {
-        const page = await ask({ cursor });
-        if (!active()) return;
+        const page = await window.zw.ask("voices", { ...ask, cursor });
+        if (mine !== session) return;
         for (const v of page.items) items.set(v.id, v);
         cursor = page.cursor;
         if (seen.has(cursor)) throw Error();
@@ -140,10 +270,19 @@ export function chooseVoice(audio, provider, draftKey, current, select) {
     } catch {
       failed = true;
     }
+    if (mine !== session) return;
     loading = false;
-    if (active()) render();
+    render();
   }
+  search.oninput = filter.onchange = () => {
+    stop();
+    render();
+  };
+  $("reloadVoices").onclick = load;
+
+  /* Add a voice by ID or recording */
   function mode(sample) {
+    const gemini = provider === "Gemini";
     cloning = sample;
     $("bySample").setAttribute("aria-pressed", sample);
     $("byId").setAttribute("aria-pressed", !sample);
@@ -153,40 +292,46 @@ export function chooseVoice(audio, provider, draftKey, current, select) {
       input.disabled = !sample;
     $("consentField").hidden = !gemini;
     $("consentFile").disabled = !gemini || !sample;
-    $("createVoice").textContent = sample ? "Clone & select" : "Use voice";
+    $("createVoice").textContent = sample ? "Clone voice" : "Use voice";
     $("cloneStatus").textContent = "";
     $(sample ? "cloneName" : "customVoice").focus();
   }
   $("bySample").onclick = () => mode(true);
   $("byId").onclick = () => mode(false);
   $("addVoice").onclick = () => {
-    stopPreview();
-    $("browseVoices").hidden = true;
+    const gemini = provider === "Gemini";
+    stop();
+    form.reset();
+    $("customVoice").pattern = gemini ? "[\\w\\-]{2,80}" : "[\\w\\-]{8,80}";
+    $("clipHint").textContent = gemini
+      ? "10–30 seconds of speech · WAV, up to 10 MB"
+      : "English recording · WAV or MP3, up to 10 MB";
+    $("cloneFile").accept = gemini ? ".wav" : ".wav,.mp3";
+    $("uploadNotice").textContent =
+      "Cloning uploads audio to " +
+      provider +
+      " and creates a voice on your account immediately, even if you don’t save this character. Charges may apply.";
+    $("browseVoices").hidden = $("voiceServices").hidden = true;
     form.hidden = false;
     mode(false);
   };
   $("backVoices").onclick = () => {
     form.hidden = true;
-    $("browseVoices").hidden = false;
+    $("browseVoices").hidden = $("voiceServices").hidden = false;
     search.focus();
   };
-  $("customVoice").pattern = gemini ? "[\\w\\-]{2,80}" : "[\\w\\-]{8,80}";
-  $("clipHint").textContent = gemini
-    ? "10–30 seconds of speech · WAV, up to 10 MB"
-    : "English recording · WAV or MP3, up to 10 MB";
-  $("cloneFile").accept = gemini ? ".wav" : ".wav,.mp3";
-  $("uploadNotice").textContent =
-    "Cloning uploads audio to " +
-    provider +
-    " and creates a voice on your account immediately, even if you cancel Settings. Charges may apply.";
   form.onsubmit = async (e) => {
     e.preventDefault();
+    const p = provider,
+      gemini = p === "Gemini",
+      mine = session;
     const id = $("customVoice").value;
-    if (!cloning) return choose(items.get(id) || { id, name: id });
+    if (!cloning)
+      return choose({ provider: p, id, name: items.get(id)?.name || id });
     const name = $("cloneName").value.trim(),
       file = $("cloneFile").files[0],
       consent = gemini ? $("consentFile").files[0] : null;
-    const status = $("cloneStatus");
+    const note = $("cloneStatus");
     if (
       !name ||
       [file, consent]
@@ -198,16 +343,15 @@ export function chooseVoice(audio, provider, draftKey, current, select) {
             !(gemini ? /\.wav$/i : /\.(wav|mp3)$/i).test(f.name),
         )
     ) {
-      status.textContent = "Check the name, file type and recording size.";
+      note.textContent = "Check the name, file type and recording size.";
       return;
     }
-    const controls = [...form.elements, $("dismissVoice")].filter(
-      (el) => !el.disabled,
-    );
-    controls.forEach((el) => (el.disabled = true));
-    status.textContent = "Creating voice…";
+    creating = form.inert = true;
+    note.textContent = "Creating voice…";
     try {
-      const v = await ask({
+      const v = await window.zw.ask("voices", {
+        provider: p,
+        draftKey: draftKey(p),
         clone: {
           name,
           consent: $("cloneConsent").checked,
@@ -216,40 +360,36 @@ export function chooseVoice(audio, provider, draftKey, current, select) {
           recording: await consent?.arrayBuffer(),
         },
       });
-      if (!active()) return;
+      if (mine !== session) return;
       if (v.verification)
-        status.textContent =
+        note.textContent =
           "Voice created. Verify it in ElevenLabs before selecting it.";
-      else choose(v);
+      else choose({ provider: p, id: v.id, name: v.name });
     } catch {
-      status.textContent =
-        "Couldn’t confirm creation. Check your provider account and cloning permissions before retrying.";
+      note.textContent =
+        "Couldn’t confirm creation. Check your " +
+        p +
+        " account before trying again.";
     } finally {
-      controls.forEach((el) => (el.disabled = false));
+      creating = form.inert = false;
     }
   };
-  dialog.oncancel = (e) => {
-    if ($("dismissVoice").disabled) e.preventDefault();
+
+  return {
+    get creating() {
+      return creating;
+    },
+    open(value) {
+      voice = value;
+      status.textContent = "";
+      section.hidden = false;
+      collapse();
+      drawCard();
+    },
+    close() {
+      stop();
+      collapse();
+      section.hidden = true;
+    },
   };
-  dialog.onclose = cleanup;
-  $("dismissVoice").onclick = () => {
-    stopPreview();
-    dialog.close();
-  };
-  $("voiceTitle").textContent = provider + " voices";
-  $("browseVoices").hidden = false;
-  form.hidden = true;
-  filter.value = "all";
-  filter.hidden = $("addVoice").hidden = !remote;
-  $("voiceTools").hidden = !remote;
-  search.value = "";
-  status.textContent = "";
-  search.oninput = filter.onchange = () => {
-    stopPreview();
-    render();
-  };
-  $("reloadVoices").onclick = load;
-  dialog.showModal();
-  if (remote) load();
-  else render();
 }

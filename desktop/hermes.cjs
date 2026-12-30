@@ -90,7 +90,8 @@ async function run(req, home, key, send, signal, prompt) {
   const provider = req.provider || "OpenAI";
   const secret = await key(provider, req.method).catch(() => null);
   signal.throwIfAborted();
-  if (!secret) return send("auth", "Reconnect your chat provider in Settings.");
+  if (!secret)
+    return send("auth", "Your AI service needs to be connected again.");
   const r = warm(home, !!req.private);
   const abort = () => {
     if (runtime === r) shutdown();
@@ -115,12 +116,8 @@ async function run(req, home, key, send, signal, prompt) {
         else {
           if (kind === "done") send("done");
           else if (kind === "auth")
-            send("auth", "Reconnect your chat provider in Settings.");
-          else
-            send(
-              "error",
-              "Hermes could not finish this task. Check your provider and try again.",
-            );
+            send("auth", "Your AI service needs to be connected again.");
+          else send("error", "This task didn’t finish. Try again in a moment.");
           resolve();
         }
       };
@@ -129,6 +126,7 @@ async function run(req, home, key, send, signal, prompt) {
         provider,
         method: req.method,
         model: req.model,
+        thinking: req.thinking,
         character: req.character,
         instructions: req.instructions,
         cacheKey: req.cacheKey,

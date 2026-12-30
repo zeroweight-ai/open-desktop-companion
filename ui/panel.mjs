@@ -1,11 +1,15 @@
+import { languagePicker } from "./languages.mjs";
+import { styleFor } from "./reactions.mjs";
 import { needsFrame, RecentViews } from "./vision.mjs";
 import { renderMarkdown } from "./markdown.mjs";
-import { attachments } from "./attachments.mjs";
+import { attachments, dropZone } from "./attachments.mjs";
 import profiles from "../desktop/characters.cjs";
 import chats from "../desktop/chats.cjs";
-import { sidebar } from "./sidebar.mjs";
+import { sidebar, confirmDelete } from "./sidebar.mjs";
+import { onboarding } from "./onboarding.mjs";
+import { tour } from "./tour.mjs";
 import { activityView } from "./activity.mjs";
-import { Conversation } from "./core.mjs";
+import { Conversation, fileText } from "./core.mjs";
 import { AudioSession, captureNode } from "./audio.mjs";
 const $ = (id) => document.getElementById(id),
   bridge = window.zw;
@@ -16,20 +20,12 @@ state.settings.llm ??= "OpenAI";
 state.settings.methods ??= {};
 state.settings.expression ??= "1";
 
-function motionStatus(kind) {
-  $("motionStatus").textContent =
-    kind === "ready"
-      ? "Avatar motion · ONNX ready on CPU"
-      : kind === "loading"
-        ? "Loading avatar motion on CPU…"
-        : "Avatar motion · Audio level fallback";
-}
-motionStatus(state.motionStatus);
 let avatarVisible = state.avatarVisible;
 let s = state.settings,
   mode = "text",
   mouth = 0,
   motionFrame,
+  lips,
   cue,
   speakTurn = false,
   voiceEnd,
@@ -45,12 +41,31 @@ const input = $("input"),
   log = $("log");
 const uploads = attachments(
   input,
-  $("files"),
-  $("attach"),
+  [
+    [$("files"), $("attach")],
+    [$("anyFiles"), $("attachFile")],
+  ],
   $("attachments"),
   notice,
+  (file) => ({
+    path: bridge.path(file),
+    tasks: s.hermes !== false,
+    async transcribe(name, bytes) {
+      if (!prefs.ready("asr"))
+        throw Error(
+          "Connect a listening service in Settings to add recordings.",
+        );
+      const result = await bridge.ask("transcribe", { name, bytes });
+      if (!result?.text) throw Error(result?.error || "Couldn’t read " + name);
+      return result.text;
+    },
+  }),
 );
-// Keep only the latest turn's images for retries, outside persisted rows.
+dropZone(document.body, (files) => {
+  if (mode === "talk") switchMode("text");
+  uploads.add(files);
+});
+// Keep only the latest turn's attachments for retries, outside persisted rows.
 let lastUpload;
 log.onclick = (event) => {
   const link = event.target.closest("a");
@@ -66,10 +81,33 @@ const drafts = new Map();
 const characterName = (id) => s.characters[id].name;
 const speechSettings = () => profiles.speech(s, current.character);
 const name = () => characterName(current.character);
-function notice(text) {
-  $("notice").textContent = text;
-  if (text && document.body.dataset.layout === "input")
-    bridge.send("layout", "small");
+const fixes = {
+  llm: ["Reconnect", () => need("llm", { retry: true })],
+  tts: ["Fix voice", () => need("tts", { retry: true })],
+  asr: ["Fix voice", () => need("asr", { retry: true })],
+  microphone: [
+    "Open system settings",
+    () => bridge.send("privacy", "microphone"),
+  ],
+  camera: ["Open system settings", () => bridge.send("privacy", "camera")],
+  screen: ["Open system settings", () => bridge.send("privacy", "screen")],
+  retry: ["Try again", () => retry()],
+};
+// Every problem the user can solve arrives with the button that solves it.
+function notice(text, fix) {
+  $("notice").replaceChildren();
+  if (!text) return;
+  $("notice").append(text);
+  if (fixes[fix]) {
+    const [title, run] = fixes[fix];
+    $("notice").append(
+      button(title, () => {
+        notice("");
+        run();
+      }),
+    );
+  }
+  if (document.body.dataset.layout === "input") bridge.send("layout", "small");
 }
 const pressed = (id, value) => $(id).setAttribute("aria-pressed", !!value);
 const image = (character = current.character) =>
@@ -81,26 +119,29 @@ function button(label, fn) {
   return b;
 }
 function status() {
-  $("stop").hidden = !c.active && !audio.out;
+  markSpeaking();
   $("hands").disabled = !!audio.mic?.released;
   $("micLabel").textContent = audio.mic?.released
     ? "Finishing…"
     : listening
-      ? "Stop listening"
+      ? "Listening. Tap to stop"
       : "Tap to talk";
-  $("status").textContent = listening
+  const text = listening
     ? micStatus || "Listening…"
-    : mouth
+    : audio.speaking
       ? "Speaking…"
       : c.active
         ? toolName || "Thinking…"
-        : "Ready";
+        : "";
+  // This runs on every spoken frame, so leave unchanged text alone.
+  if ($("status").textContent !== text) $("status").textContent = text;
   bridge.send("pose", {
     mouth,
     listening,
     motion: motionFrame,
+    lips,
     cue,
-    thinking: !!c.active && !mouth,
+    thinking: !!c.active && !audio.speaking,
   });
 }
 const audio = new AudioSession({
@@ -114,7 +155,7 @@ const audio = new AudioSession({
     cue = value && {
       ...value,
       id: crypto.randomUUID(),
-      strength: Number(s.expression),
+      strength: Number(s.expression) * (value.strength ?? 1),
     };
     status();
   },
@@ -131,12 +172,13 @@ const audio = new AudioSession({
   },
   caption: (word) => {
     caption = word ? (caption + word).slice(-68) : "";
-    $("hint").textContent =
-      caption || "Enter to send · Shift + Enter for a new line";
+    $("hint").textContent = caption;
   },
   motionEnabled: () => avatarVisible,
-  pose: (n, frame) => {
+  motionStyle: (cue) => styleFor(cue, Number(s.expression)),
+  pose: (n, frame, shape) => {
     motionFrame = frame;
+    lips = shape;
     mouth = n;
     status();
   },
@@ -144,7 +186,7 @@ const audio = new AudioSession({
     micStatus = {
       connecting: "Connecting…",
       reconnecting: "Reconnecting…",
-      idle: "Listening locally",
+      idle: "Listening…",
       connected: "Listening…",
     }[state];
     bridge.send("micState", state);
@@ -154,13 +196,13 @@ const audio = new AudioSession({
     micStatus = on ? "Starting microphone…" : "";
     listening = on;
     pressed("hands", on);
-    label("hands", on ? "Stop listening and send" : "Start hands-free");
+    label("hands", on ? "Stop listening" : "Start listening");
     status();
   },
   draft: (text) => {
     const row = document.createElement("div");
     row.append(
-      "Unsent speech · " + text,
+      "Not sent: " + text,
       button("Edit", () => {
         if (input.value.trim()) {
           notice("Finish or clear your typed draft first.");
@@ -187,7 +229,7 @@ function rememberDraft() {
   if (input.value || voiceDrafts.length || lastUpload)
     drafts.set(current.id, {
       text: input.value,
-      images: uploads.images,
+      items: uploads.items,
       voiceDrafts,
       lastUpload,
     });
@@ -200,7 +242,7 @@ function activate(chat, deleted) {
   c.rows = chat.rows;
   const draft = drafts.get(chat.id);
   input.value = draft?.text || "";
-  uploads.restore(draft?.images || []);
+  uploads.restore(draft?.items || []);
   $("drafts").replaceChildren(...(draft?.voiceDrafts || []));
   lastUpload = draft?.lastUpload;
   drafts.delete(chat.id);
@@ -260,26 +302,58 @@ function messageAction(title, path, onClick) {
   action.append(svg);
   return action;
 }
+// While a message is being spoken, its Read aloud button stops it instead.
+const speakers = new Map();
+function markSpeaking() {
+  const row = audio.out?.row;
+  for (const [m, action] of speakers) {
+    const on = !!row && (row.of || row) === m;
+    if (action.classList.contains("stop") === on) continue;
+    action.classList.toggle("stop", on);
+    action.title = on ? "Stop speaking" : "Read aloud";
+    action.setAttribute("aria-label", action.title);
+    action
+      .querySelector("path")
+      .setAttribute("d", on ? stopShape : speakerShape);
+  }
+}
+const stopShape = "M5 5h14v14H5z",
+  speakerShape =
+    "M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14";
 function item(m, last) {
   const el = document.createElement("article");
   el.className = m.role;
   const title = document.createElement("small");
-  title.textContent =
-    (m.role === "user"
-      ? "You · " + m.source + (m.frameSource ? " · " + m.frameSource : "")
-      : characterName(m.character ?? current.character)) +
-    (m.interrupted ? " · interrupted" : "");
+  title.textContent = [
+    m.role === "assistant" && characterName(m.character ?? current.character),
+    m.role === "user" && m.source === "voice" && "Spoken",
+    m.frameSource && "with " + m.frameSource + " picture",
+    m.interrupted && "(stopped)",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const body = document.createElement("div");
   body.innerHTML = renderMarkdown(m.text);
   if (m === c.active) el.hidden = !m.text;
   if (m.acknowledgment) el.classList.add("acknowledgment");
   if (lastUpload && m.role === "user" && m.turn === lastUpload.turn) {
-    for (const { id, url } of lastUpload.images) {
+    for (const { id, url } of lastUpload.items) {
+      if (!url) continue;
       const preview = new Image();
       preview.src = url;
       preview.alt = preview.title = "Image #" + id;
       body.append(preview);
     }
+  }
+  if (m.files?.length) {
+    const names = document.createElement("p");
+    names.className = "files";
+    for (const name of m.files) {
+      const file = document.createElement("span");
+      file.textContent = name;
+      names.append(file);
+    }
+    body.append(names);
   }
   if (m.role === "assistant") {
     const portrait = new Image();
@@ -289,7 +363,13 @@ function item(m, last) {
   }
   el.append(title, body);
   if (m === c.active) streamNode = body;
-  else if (m.role === "assistant" && !c.active)
+  else if (m.role === "assistant" && !c.active) {
+    const speak = messageAction("Read aloud", speakerShape, () => {
+      if (speak.classList.contains("stop")) return stop();
+      if (!prefs.ready("tts")) return need("tts", { then: () => readAloud(m) });
+      readAloud(m);
+    });
+    speakers.set(m, speak);
     el.append(
       messageAction(
         "Copy message",
@@ -307,49 +387,54 @@ function item(m, last) {
               action.disabled = false;
             }, 1200);
           } catch {
-            notice("Could not copy this message.");
+            notice("Couldn’t copy this message.");
           }
         },
       ),
-      messageAction(
-        "Read aloud",
-        "M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14",
-        () => {
-          if (!prefs.ready("tts")) return settings("tts");
-          voiceEnd = null;
-          audio.begin();
-          audio.reply({ ...m }, true);
-        },
-      ),
+      speak,
     );
+  }
   if (
     last &&
     !c.active &&
     !c.rows.some(
       (row) =>
-        row.turn === m.turn && row.hasImages && row.turn !== lastUpload?.turn,
+        row.turn === m.turn &&
+        (row.hasImages || row.files) &&
+        row.turn !== lastUpload?.turn,
     )
   )
-    el.append(
-      messageAction("Retry", "M4 10a8 8 0 1 1 1 7M4 4v6h6", () => {
-        if (!prefs.ready("llm")) return settings("llm");
-        const q = c.retryQuestion();
-        if (q)
-          submit(
-            q.text,
-            q.source,
-            true,
-            undefined,
-            lastUpload && lastUpload.turn === q.turn ? lastUpload.images : [],
-          );
-      }),
-    );
+    el.append(messageAction("Try again", "M4 10a8 8 0 1 1 1 7M4 4v6h6", retry));
   log.append(el);
   if (m.activity)
     log.append(activityView(m.activity, m.activity === c.activity));
 }
+function readAloud(m) {
+  voiceEnd = null;
+  audio.begin();
+  audio.reply({ ...m, of: m }, true);
+  status();
+}
+function retry() {
+  if (!prefs.ready("llm")) return need("llm", { then: retry });
+  const q = c.retryQuestion();
+  if (q)
+    submit(
+      q.text,
+      q.source,
+      true,
+      undefined,
+      lastUpload && lastUpload.turn === q.turn ? lastUpload.items : [],
+    );
+}
+const starters = [
+  "What can you help me with?",
+  "Help me plan my day",
+  "Tell me something interesting",
+];
 function render(scroll = true) {
   log.replaceChildren();
+  speakers.clear();
 
   input.placeholder = "Message " + name() + "…";
   $("private").hidden = !s.incognito;
@@ -361,15 +446,34 @@ function render(scroll = true) {
     img.alt = "";
     const title = document.createElement("h2");
     title.textContent = "Hi, I’m " + name() + ".";
-    const p = document.createElement("p");
-    p.textContent = "What’s on your mind?";
-    const connect = button("Connect a provider", () => settings());
-    connect.hidden = prefs.ready("llm");
-    div.append(img, title, p, connect);
+    div.append(img, title);
+    if (prefs.ready("llm")) {
+      const list = document.createElement("div");
+      list.className = "starters";
+      for (const text of starters)
+        list.append(button(text, () => submit(text, "text")));
+      div.append(list);
+    } else {
+      const p = document.createElement("p");
+      p.textContent = "One quick setup and we can start chatting.";
+      const connect = button("Set up " + name(), () =>
+        flow.needed() ? flow.start() : need("llm"),
+      );
+      connect.className = "primary";
+      div.append(p, connect);
+    }
     log.append(div);
   }
   c.rows.forEach((m, i) => item(m, i === c.rows.length - 1));
-  if (c.active) item(c.active);
+  if (c.active) {
+    item(c.active);
+    const row = document.createElement("div");
+    row.className = "replying";
+    const action = messageAction("Stop reply", stopShape, stop);
+    action.className = "stop";
+    row.append(action);
+    log.append(row);
+  }
   if (scroll) log.scrollTop = log.scrollHeight;
   status();
 }
@@ -394,10 +498,8 @@ function updateSharing() {
   $("eyes").querySelector("video").hidden = $("off").hidden = !vision;
   $("forgetViews").hidden = !bufferedCount;
   $("sharing").textContent = vision
-    ? (vision.screen ? "Screen" : "Camera") + " · Visual requests"
-    : "Sharing off · " +
-      bufferedCount +
-      (bufferedCount === 1 ? " recent image" : " recent images");
+    ? "Sharing your " + (vision.screen ? "screen" : "camera")
+    : "Recent pictures are kept for two minutes";
 }
 $("forgetViews").onclick = () => recentViews.clear();
 function cameraOff(cancel = true, retain = false) {
@@ -407,16 +509,25 @@ function cameraOff(cancel = true, retain = false) {
   if (!retain) recentViews.clear();
   else updateSharing();
   $("eyes").querySelector("video").srcObject = null;
-  pressed("camera", false);
   if (cancel && visual && (!retain || visual === "capturing")) stop();
 }
+let shareScreen = false,
+  explained = false;
+function share(screen) {
+  shareScreen = screen;
+  if (explained) return startSharing();
+  $("visionTitle").textContent = screen
+    ? "Share your screen with " + name() + "?"
+    : "Turn on your camera for " + name() + "?";
+  $("vision").showModal();
+}
 async function startSharing() {
+  explained = true;
   $("vision").close();
   cameraOff();
-  const screen = $("viewSource").value === "screen";
+  const screen = shareScreen;
   const v = (vision = { screen });
   updateSharing();
-  pressed("camera", true);
   try {
     let stream;
     if (screen) {
@@ -452,8 +563,9 @@ async function startSharing() {
       cameraOff();
       notice(
         screen
-          ? "Screen sharing cancelled or unavailable. Check screen recording permissions."
-          : "Camera unavailable. Check camera permissions.",
+          ? "Screen sharing didn’t start. If you didn’t cancel it, allow screen recording."
+          : "ZeroWeight can’t use your camera. Allow it, then try again.",
+        screen ? "screen" : "camera",
       );
     }
   }
@@ -494,27 +606,32 @@ async function frame() {
   canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", 0.78);
 }
-async function submit(text, source, retry = false, lastVoice, images = []) {
+async function submit(text, source, retry = false, lastVoice, items = []) {
+  const images = items.filter((item) => item.url),
+    files = items.filter((item) => !item.url);
   if (!text.trim()) return;
   if (!prefs.ready("llm")) {
     if (source === "voice") audio.ui.draft(text);
-    return settings("llm", source === "text" ? text : "");
+    return need("llm", {
+      then: source === "text" && input.value.trim() ? typed : undefined,
+    });
   }
-  const recalled = recentViews.recall(text, !!vision, images.length);
+  const recalled = recentViews.recall(text, !!vision, items.length);
   if (!recalled && /^\/recall(?:\s|$)/i.test(text.trim()))
     return notice(
-      images.length
-        ? "Remove uploads before using /recall."
-        : "No recent image is available.",
+      items.length
+        ? "Remove the attachments before using /recall."
+        : "There’s no recent picture to look at.",
     );
-  const capture =
-    !recalled && vision && needsFrame(text, vision, images.length);
+  const capture = !recalled && vision && needsFrame(text, vision, items.length);
   if (capture && !vision.ready) {
     if (source === "voice") audio.ui.draft(text);
-    return notice("Wait for the preview before sending.");
+    return notice(
+      "Your camera or screen is still starting. Send again in a moment.",
+    );
   }
   if (images.length === 5 && capture)
-    return notice("Remove one image or stop sharing first.");
+    return notice("Five pictures is the limit. Remove one, or stop sharing.");
   if (source === "text" && !retry) {
     input.value = "";
     uploads.restore([]);
@@ -527,8 +644,12 @@ async function submit(text, source, retry = false, lastVoice, images = []) {
   toolName = "";
   const id = c.start(text, source, retry);
   current.updated = Date.now();
-  lastUpload = images.length ? { turn: c.active.turn, images } : undefined;
+  lastUpload = items.length ? { turn: c.active.turn, items } : undefined;
   if (images.length) c.rows.at(-1).hasImages = true;
+  if (files.length) {
+    c.rows.at(-1).files = files.map((file) => file.name);
+    c.files.set(c.active.turn, files);
+  }
   bridge.send("cancel");
   notice("");
   save();
@@ -541,7 +662,7 @@ async function submit(text, source, retry = false, lastVoice, images = []) {
     } catch {
       if (id === c.generation) {
         cameraOff();
-        notice("No fresh frame. Start sharing again and retry.");
+        notice("Couldn’t get a picture. Start sharing again, then resend.");
       }
       return;
     }
@@ -573,12 +694,13 @@ async function submit(text, source, retry = false, lastVoice, images = []) {
     frameSource: c.pendingFrame,
     frame: photo,
     images,
+    files: files.map(fileText),
   });
 }
 function typed() {
   if (!uploads.busy && input.value.trim()) {
-    if (!prefs.ready("llm")) return settings("llm", input.value);
-    submit(input.value.trim(), "text", false, undefined, uploads.images);
+    if (!prefs.ready("llm")) return need("llm", { then: typed });
+    submit(input.value.trim(), "text", false, undefined, uploads.items);
   }
 }
 $("send").onclick = typed;
@@ -592,13 +714,12 @@ function label(id, text) {
   $(id).title = text;
   $(id).setAttribute("aria-label", text);
 }
-let selectedLayout;
 function showLayout(value) {
-  selectedLayout = value;
   document.body.dataset.layout = value;
   historyPanel.layout();
-  $("layout").value = value;
-
+  for (const option of document.querySelectorAll("#viewMenu [data-layout]"))
+    option.setAttribute("aria-pressed", option.dataset.layout === value);
+  tips.close();
   if (value === "input") {
     notice("");
     cameraOff();
@@ -607,49 +728,67 @@ function showLayout(value) {
   }
   log.scrollTop = log.scrollHeight;
 }
-$("layout").onchange = () => {
-  const next = $("layout").value;
-  $("layout").value = selectedLayout;
-  bridge.send("layout", next);
-};
+for (const menu of document.querySelectorAll(".menu"))
+  menu.addEventListener("click", (event) => {
+    if (event.target.closest("button")) menu.hidePopover();
+  });
+for (const option of document.querySelectorAll("#viewMenu [data-layout]"))
+  option.onclick = () => bridge.send("layout", option.dataset.layout);
 
 function switchMode(next) {
   mode = next;
-  pressed("text", mode === "text");
-  pressed("talk", mode === "talk");
   $("attachments").hidden = mode === "talk";
   $("voice").hidden = mode === "text";
   document.body.dataset.mode = next;
-  $("composer").hidden = $("hint").hidden = mode === "talk";
+  $("composer").hidden = mode === "talk";
   if (mode === "text") audio.closeMic();
   updateSpeaker();
 }
 function updateSpeaker() {
-  $("route").textContent =
-    "Audio → " +
-    s.asr +
-    " · Replies → " +
-    (avatarVisible && prefs.ready("tts") ? speechSettings().tts : "text") +
-    " · Usage may cost money";
-  label("speaker", avatarVisible ? "Hide avatar" : "Show avatar");
-  pressed("speaker", avatarVisible);
+  $("speaker").setAttribute("aria-pressed", avatarVisible);
   document.body.classList.toggle("with-avatar", avatarVisible);
-  $("speaker").title = avatarVisible
-    ? "Hide the avatar for silent replies"
-    : "Show the avatar for spoken replies when TTS is connected";
 }
-$("text").onclick = () => switchMode("text");
-$("talk").onclick = () => switchMode("talk");
+$("text").onclick = () => {
+  switchMode("text");
+  input.focus();
+};
+$("talk").onclick = () => {
+  switchMode("talk");
+  $("hands").focus();
+  startTalking();
+};
+function startTalking() {
+  if (mode !== "talk" || audio.mic) return;
+  notice("");
+  if (!prefs.ready("llm")) return need("llm", { then: startTalking });
+  if (!prefs.ready("asr")) return need("asr", { then: startTalking });
+  audio.listen();
+}
 $("speaker").onclick = () => bridge.send("avatarVisible", !avatarVisible);
 $("hands").onclick = () => {
   if (audio.mic) return audio.finishListening();
-  if (!prefs.ready("llm")) return settings("llm");
-  if (!prefs.ready("asr")) return settings("asr");
-  audio.listen();
+  startTalking();
 };
-$("stop").onclick = stop;
-$("camera").onclick = () =>
-  vision ? cameraOff(true, true) : $("vision").showModal();
+const language = languagePicker({
+  settings: () => s,
+  notice,
+  async save(code) {
+    const next = { ...s, language: code };
+    const ok = await bridge
+      .ask("save", { settings: next, keys: {}, uploads: {} })
+      .catch(() => false);
+    if (ok) s = next;
+    return ok;
+  },
+  // Already listening: reconnect, so the next words use the new language.
+  restart() {
+    if (!audio.mic || audio.mic.released) return;
+    audio.closeMic();
+    startTalking();
+  },
+});
+$("camera").onclick = () => share(false);
+$("shareScreen").onclick = () => share(true);
 $("startSharing").onclick = startSharing;
 $("back").onclick = () => $("vision").close();
 $("off").onclick = () => cameraOff(true, true);
@@ -658,7 +797,8 @@ const prefs = setup({
   audio,
   current: () => s,
   speechSettings,
-  apply(next, send) {
+  apply(next) {
+    queueMicrotask(() => language.draw());
     const reset = !!s.incognito !== !!next.incognito;
     if (s.hermes !== next.hermes && c.active && !reset) stop();
     if (reset) {
@@ -675,10 +815,9 @@ const prefs = setup({
     switchMode(mode);
     render();
     input.focus();
-    if (send && !reset) typed();
   },
 });
-function settings(tab = "llm", message = "") {
+function quiet() {
   speakTurn = false;
   cue = null;
   status();
@@ -686,16 +825,99 @@ function settings(tab = "llm", message = "") {
   cameraOff();
   audio.stopOutput();
   historyPanel.dismiss();
-  prefs.open(tab, message);
 }
+function settings(tab = "characters") {
+  if (flow.open) return;
+  tips.close();
+  quiet();
+  prefs.open(tab);
+}
+// Opens the one setup step that is missing, then picks up where the user was.
+function need(role, options) {
+  if (flow.open || $("prefs").open) return;
+  tips.close();
+  quiet();
+  flow.require(role, options);
+}
+const tips = tour({ name, done: () => input.focus() });
+const flow = onboarding({
+  state,
+  current: () => s,
+  companion: () => current.character,
+  speechSettings,
+  ready: prefs.ready,
+  characters: () => s.characters,
+  characterName,
+  image,
+  pickCharacter(character) {
+    s.character = character;
+    if (character === current.character) return;
+    if (c.rows.length) return selectChat(chats.newChat(character));
+    // An untouched chat is replaced, so setup never leaves empty ones behind.
+    const empty = current;
+    leaveChat();
+    drafts.delete(empty.id);
+    activate(chats.newChat(character), empty.id);
+  },
+  react: () => audio.ui.react({ emotion: "happy", action: "nod" }),
+  async save(next, keys) {
+    const ok = await bridge
+      .ask("save", { settings: next, keys, uploads: {} })
+      .catch(() => false);
+    if (!ok) return false;
+    state.connections.keys = [
+      ...new Set([...state.connections.keys, ...Object.keys(keys)]),
+    ];
+    s = next;
+    language.draw();
+    notice("");
+    switchMode(mode);
+    render();
+    return true;
+  },
+  finished: () => tips.start(),
+});
 $("settings").onclick = () => settings();
 $("sidebarSettings").onclick = () => settings();
-$("clear").onclick = () => {
-  if (confirm("Delete this chat and its messages? This cannot be undone.")) {
+$("clear").onclick = async () => {
+  if (await confirmDelete(current)) {
     prefs.close();
     removeChat(current);
   }
 };
+$("replayTour").onclick = () => {
+  prefs.close();
+  // The window can resize back to its own layout as Settings closes.
+  setTimeout(tips.start, 250);
+};
+let dismissedUpdate;
+function showUpdate(update) {
+  const { status, version, current: installed } = update;
+  const text = {
+    checking: "Checking…",
+    current: "You’re up to date",
+    downloading: "Downloading version " + version + "…",
+    ready: "Version " + version + " is ready to install",
+    available: "Version " + version + " is available",
+    failed: "Couldn’t check for updates. Try again later.",
+  }[status];
+  const usable = ["ready", "available"].includes(status);
+  const action = status === "ready" ? "Restart to update" : "Download update";
+  $("version").textContent = installed;
+  $("updateStatus").textContent = text || "";
+  $("checkUpdate").textContent = usable ? action : "Check for updates";
+  $("checkUpdate").onclick = () =>
+    bridge.ask("update", usable ? "install" : "check");
+  $("update").hidden = !usable || dismissedUpdate === status + version;
+  $("update").querySelector("span").textContent = text || "";
+  $("installUpdate").textContent = action;
+  $("installUpdate").onclick = () => bridge.ask("update", "install");
+  $("laterUpdate").onclick = () => {
+    dismissedUpdate = status + version;
+    $("update").hidden = true;
+  };
+}
+showUpdate(state.update);
 function showQuestion({ kind, value, token }) {
   const dialog = $("agentPrompt"),
     approval = kind === "approval";
@@ -705,9 +927,9 @@ function showQuestion({ kind, value, token }) {
   };
   dialog.dataset.token = token;
   $("questionTitle").textContent = approval
-    ? "Allow this Hermes action?"
-    : "Hermes needs your input";
-  $("answer").textContent = approval ? "Allow once" : "Reply";
+    ? "Allow " + name() + " to do this?"
+    : name() + " has a question";
+  $("answer").textContent = approval ? "Allow once" : "Send answer";
   $("decline").textContent = approval ? "Deny" : "Cancel";
   $("questions").replaceChildren();
   if (approval) {
@@ -753,8 +975,8 @@ bridge.on((kind, v) => {
     bridge.send("probeAudio", a.id);
   }
   if (state.smoke && kind === "checkVisibility") {
-    settings();
-    for (const tab of [0, 1]) {
+    settings("llm");
+    for (const tab of [1, 2]) {
       $("tabs").children[tab].click();
       if (!/^•{16}$/.test($("secret").value)) throw Error("Saved key display");
     }
@@ -801,6 +1023,7 @@ bridge.on((kind, v) => {
     typed();
   }
   if (kind === "chatHidden") {
+    tips.close();
     if ($("prefs").open) prefs.close();
     if ($("vision").open) $("vision").close();
     cameraOff();
@@ -816,7 +1039,7 @@ bridge.on((kind, v) => {
     stop();
     switchMode("text");
   }
-  if (kind === "motionStatus") motionStatus(v);
+  if (kind === "updater") showUpdate(v);
   if (kind === "motion") audio.out?.motion?.receive(v);
   if (kind === "radio") {
     if (state.smoke && v.event === "done" && audio.out?.offset !== 72000)
@@ -854,6 +1077,7 @@ bridge.on((kind, v) => {
         if (
           !log.querySelector(".acknowledgment") ||
           !log.querySelector(".activity.live") ||
+          !log.querySelector(".replying:last-child .stop") ||
           !audio.out?.row?.waiting
         )
           throw Error("Missing acknowledgment for a slow tool");
@@ -868,7 +1092,7 @@ bridge.on((kind, v) => {
     if (v.kind === "message" || v.kind === "tool") {
       if (previous.text && speakTurn) audio.reply(previous, true);
       if (v.kind === "tool") {
-        toolName = "Hermes · " + (v.text.name || v.text).replaceAll("_", " ");
+        toolName = (v.text.name || v.text).replaceAll("_", " ") + "…";
       }
       if (previous.text || v.kind === "tool") save();
       render(follow);
@@ -889,10 +1113,6 @@ bridge.on((kind, v) => {
     } else {
       visual = false;
       if (v.kind === "auth") {
-        if (s.llm === "Claude" && s.methods.llm === "account")
-          state.connections.accounts = state.connections.accounts.filter(
-            (p) => p !== "Claude",
-          );
         audio.stopOutput();
         if (c.rows.at(-1)?.acknowledgment) c.rows.pop();
         const q = c.rows.at(-1);
@@ -901,16 +1121,16 @@ bridge.on((kind, v) => {
           q.source === "text" &&
           !uploads.busy &&
           !input.value &&
-          !$("prefs").open
+          !$("prefs").open &&
+          !flow.open
         ) {
           input.value = q.text;
-          uploads.restore(lastUpload?.images || []);
+          uploads.restore(lastUpload?.items || []);
           c.rows.pop();
-          settings("llm", input.value);
-          $("error").textContent = v.text;
-        } else notice(v.text);
+          need("llm", { retry: true, reason: v.text, then: typed });
+        } else notice(v.text, "llm");
       } else if (v.kind === "error") {
-        notice(v.text);
+        notice(v.text, "retry");
         audio.stopOutput();
       } else if (speakTurn && previous.text) audio.reply(previous, true);
       else if (!previous.text && audio.out && !audio.out.finished)
@@ -969,6 +1189,7 @@ switchMode("text");
 showLayout(state.layout);
 render();
 input.focus();
+if (!state.smoke && flow.needed()) flow.start();
 if (state.smoke) {
   const ctx = new AudioContext({ sampleRate: 48000 });
   const node = await captureNode(ctx);
@@ -1003,17 +1224,51 @@ if (state.smoke) {
   settings("other");
   $("character").value = "mizune";
   await saveKeys();
-  if (current.character !== "yumi") throw Error("Default changed current chat");
+  if (current.character !== "zera") throw Error("Default changed current chat");
   $("newChat").click();
-  const form = $("newChatForm");
-  if (!$("createChat").open || form.elements.companion.value !== "mizune")
+  const pick = (id) =>
+    [...$("createChat").querySelectorAll(".choice")]
+      .find((option) => option.value === id)
+      .click();
+  if (!$("createChat").open || document.activeElement.value !== "mizune")
     throw Error("New chat default selection");
   await bridge.ask("preview", "choose");
+  // A long list scrolls inside the dialog, down to a small window.
+  const list = $("createChat").querySelector(".characterChoices");
+  const extra = Array.from({ length: 40 }, (_, i) => {
+    const option = list.firstElementChild.cloneNode(true);
+    option.lastChild.data = "Character with quite a long name " + i;
+    return option;
+  });
+  list.append(...extra);
+  for (const [width, height] of [
+    [innerWidth, innerHeight],
+    [360, 470],
+  ]) {
+    // Fixed sizes stand in for a small window.
+    $("createChat").style.width = Math.min(width * 0.92, 440) + "px";
+    list.style.maxHeight = height * 0.6 + "px";
+    list.scrollTop = list.scrollHeight;
+    const box = $("createChat").getBoundingClientRect(),
+      area = list.getBoundingClientRect(),
+      last = extra.at(-1).getBoundingClientRect();
+    if (
+      box.height > height ||
+      list.scrollHeight <= list.clientHeight ||
+      list.scrollWidth > list.clientWidth ||
+      last.top < area.top - 1 ||
+      last.bottom > area.bottom + 1
+    )
+      throw Error("Long character list at " + width + "x" + height);
+  }
+  console.log("Long character list OK");
+  $("createChat").style.width = list.style.maxHeight = "";
+  extra.forEach((option) => option.remove());
   $("cancelCreate").click();
   if (current !== first || !input.value || book.chats.length !== 1)
     throw Error("Cancel new chat");
   $("newChat").click();
-  form.requestSubmit();
+  pick("mizune");
   const second = current;
   if (
     first === second ||
@@ -1038,7 +1293,7 @@ if (state.smoke) {
   if (
     current !== first ||
     input.value !== "Bữa nay mình đi đâu chơi?" ||
-    c.rows.at(-1).character !== "yumi"
+    c.rows.at(-1).character !== "zera"
   )
     throw Error("Switch chat");
   if (
@@ -1056,8 +1311,7 @@ if (state.smoke) {
   const privateId = current.id;
   c.start("Private message", "text");
   $("newChat").click();
-  form.querySelector('[value="mizune"]').click();
-  form.requestSubmit();
+  pick("mizune");
   if (current.character !== "mizune" || s.character !== "yumi")
     throw Error("Character selection changed default");
   settings("other");
@@ -1093,12 +1347,18 @@ if (state.smoke) {
   $("profileName").value = "Nova";
   $("profilePrompt").value = "Reply like a librarian.";
   $("profileKnowledge").value = "The library opens at noon.";
-  $("applyProfile").click();
-  await saveKeys();
+  if ($("profileIdle").value !== "balanced") throw Error("Default idle style");
+  $("profileIdle").value = "sleepy";
+  $("profileIdle").dispatchEvent(new Event("change", { bubbles: true }));
+  if (!$("idleAbout").textContent.includes("Droopy"))
+    throw Error("Idle style description");
+  await bridge.ask("preview", "character-edit");
+  await saveCharacter();
+  await bridge.ask("preview", "characters");
+  prefs.close();
   const original = current;
   $("newChat").click();
-  form.querySelector(".characterChoices label:last-child input").click();
-  form.requestSubmit();
+  pick(Object.keys(s.characters).at(-1));
   if (name() !== "Nova" || $("chatCharacter").textContent !== "Nova")
     throw Error("Custom character selection");
   settings("keys");
@@ -1106,22 +1366,52 @@ if (state.smoke) {
   document.querySelector('[data-tab="characters"]').click();
   $("characterList").lastElementChild.click();
   if (
+    $("profileIdle").value !== "sleepy" ||
     !$("profileKnowledge").value.includes("noon") ||
     !$("profilePrompt").value.includes("librarian")
   )
     throw Error("Profile persistence");
-  $("profileProvider").value = "Deepgram";
-  $("profileProvider").dispatchEvent(new Event("change"));
   $("profileVoice").click();
+  voiceService("Deepgram").click();
   const lastVoice = $("voiceList").lastElementChild;
   lastVoice.querySelector(".voicePreview").click();
   if (audio.out?.config.provider !== "Deepgram")
     throw Error("Character voice preview");
   lastVoice.querySelector(".voiceChoice").click();
   if (audio.out) throw Error("Selection left preview playing");
-  $("profileName").value = "Nova 2";
-  $("applyProfile").click();
-  await saveKeys();
+  if (
+    $("voiceName").textContent !== "Zeus" ||
+    $("voiceService").textContent !== "Deepgram"
+  )
+    throw Error("Voice card");
+  $("playVoice").click();
+  if (audio.out?.config.provider !== "Deepgram") throw Error("Card preview");
+  $("playVoice").click();
+  if (audio.out) throw Error("Card preview stop");
+  const notes = $("profileKnowledge"),
+    folded = notes.offsetHeight;
+  enterKey(notes, "The library opens at noon.\n".repeat(30));
+  notes.focus();
+  if (notes.offsetHeight < 700 || notes.scrollHeight > notes.clientHeight + 1)
+    throw Error("Notes did not open while editing");
+  $("profileName").focus();
+  if (notes.offsetHeight > 200 || !notes.classList.contains("more"))
+    throw Error("Notes did not fold after editing");
+  await bridge.ask("preview", "character-voice");
+  enterKey(notes, "The library opens at noon.");
+  if (notes.offsetHeight !== folded) throw Error("Short notes changed size");
+  enterKey($("profileName"), "Nova 2");
+  $("cancelProfile").click();
+  if (!$("confirm").open) throw Error("Edits lost without asking");
+  $("confirmCancel").click();
+  if ($("profileForm").hidden || $("profileName").value !== "Nova 2")
+    throw Error("Keep editing");
+  await saveCharacter();
+  $("characterList").lastElementChild.click();
+  $("prefs").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  if (!$("prefs").open || !$("profileForm").hidden)
+    throw Error("Escape skipped the character list");
+  prefs.close();
   if (
     name() !== "Nova 2" ||
     speechSettings().tts !== "Deepgram" ||
@@ -1138,8 +1428,7 @@ if (state.smoke) {
     "OAC import, custom chat, profile editing and voice isolation OK",
   );
   async function checkLayout(value) {
-    $("layout").value = value;
-    $("layout").dispatchEvent(new Event("change"));
+    document.querySelector(`#viewMenu [data-layout="${value}"]`).click();
     for (let i = 0; i < 60 && document.body.dataset.layout !== value; i++)
       await new Promise((resolve) => setTimeout(resolve, 20));
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -1147,27 +1436,26 @@ if (state.smoke) {
     await bridge.ask("checkBounds", value);
   }
   await bridge.ask("checkBounds", "full");
-  for (const el of document.querySelectorAll("header,nav,main,footer"))
+  for (const el of document.querySelectorAll("header,main,footer"))
     if (el.scrollWidth > el.clientWidth + 2)
       throw Error("Overflow " + el.tagName);
   await checkLayout("small");
   await bridge.ask("preview", "small");
-  settings();
+  settings("llm");
   await new Promise((resolve) => setTimeout(resolve, 200));
   if (
-    $("prefs").offsetWidth < innerWidth * 0.9 ||
-    $("prefs").offsetHeight < innerHeight * 0.88 ||
+    $("prefs").offsetWidth !== innerWidth ||
+    $("prefs").offsetHeight !== innerHeight ||
     document.body.dataset.layout !== "full"
   )
     throw Error("Preferences did not expand");
   $("provider").value = "Claude";
   $("provider").dispatchEvent(new Event("change"));
-  $("account").click();
-  if ($("browser").hidden || $("connect").textContent !== "Connect local CLI")
-    throw Error("Missing local Claude login");
+  if (!$("method").hidden || !$("browser").hidden || $("credentials").hidden)
+    throw Error("Claude must use an API key");
   await bridge.ask("preview", "claude");
   const checkTheme = async (dark) => {
-    const expected = dark ? "rgb(11, 11, 15)" : "rgb(250, 247, 243)";
+    const expected = dark ? "rgb(22, 20, 19)" : "rgb(255, 255, 255)";
     for (let i = 0; i < 50; i++) {
       if (
         getComputedStyle(document.documentElement).backgroundColor === expected
@@ -1206,10 +1494,55 @@ if (state.smoke) {
   );
   if (!log.querySelector("strong") || log.querySelectorAll("li").length !== 2)
     throw Error("Chat Markdown");
+  // Speaking an older message turns its own button into a stop button.
+  audio.out = { row: { of: [...speakers.keys()].at(-1) } };
+  status();
+  const speaking = log.querySelectorAll("article .stop");
+  if (speaking.length !== 1 || speaking[0].title !== "Stop speaking")
+    throw Error("Missing stop button");
+  await bridge.ask("preview", "speaking");
+  audio.out = null;
+  status();
+  if (log.querySelector(".stop")) throw Error("Stop button stayed");
   await bridge.ask("preview", "messages");
   render();
-  $("talk").click();
+  switchMode("talk");
   await bridge.ask("preview", "talk");
+  const option = (code) =>
+    $("languageList").querySelector(`[data-code=${code}]`);
+  for (const [service, count] of [
+    ["Deepgram", 55],
+    ["Gemini", 76],
+  ]) {
+    s.asr = service;
+    $("language").click();
+    if (
+      $("languageList").childElementCount !== count ||
+      option("auto").ariaPressed !== "true"
+    )
+      throw Error("Languages " + $("languageList").childElementCount);
+    $("closeLanguages").click();
+  }
+  s.asr = "Deepgram";
+  $("language").click();
+  await bridge.ask("preview", "languages");
+  enterKey($("languageSearch"), "tieng viet");
+  if ($("languageList").childElementCount !== 1) throw Error("Language search");
+  option("vi").click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  if (
+    $("languages").open ||
+    s.language !== "vi" ||
+    $("languageName").textContent !== "Tiếng Việt"
+  )
+    throw Error("Language choice");
+  await bridge.ask("preview", "talk-vi");
+  $("language").click();
+  if (option("vi").ariaPressed !== "true") throw Error("Language selection");
+  for (const img of $("languageList").querySelectorAll("img"))
+    await img.decode();
+  option("auto").click();
+  await new Promise((resolve) => setTimeout(resolve, 80));
   $("text").click();
   await checkLayout("input");
   await checkLayout("full");
@@ -1227,6 +1560,7 @@ if (state.smoke) {
   if ($("hermes").checked) throw Error("Agent switch did not save");
   await checkTheme(true);
   if ($("theme").value !== "dark") throw Error("Theme did not save");
+  await bridge.ask("preview", "dark-settings");
   $("theme").value = "light";
   $("theme").dispatchEvent(new Event("change"));
   $("hermes").click();
@@ -1246,6 +1580,18 @@ if (state.smoke) {
     field.value = value;
     field.dispatchEvent(new Event("input"));
   }
+  function voiceService(name) {
+    return [...$("voiceServices").children].find(
+      (button) => button.textContent === name,
+    );
+  }
+  async function saveCharacter() {
+    $("applyProfile").click();
+    for (let i = 0; i < 50 && !$("profileForm").hidden; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    if (!$("prefs").open || !$("profileForm").hidden || $("characters").hidden)
+      throw Error("Could not save character");
+  }
   async function saveKeys() {
     $("apply").click();
     for (let i = 0; i < 50 && $("prefs").open; i++)
@@ -1258,23 +1604,29 @@ if (state.smoke) {
   enterKey($("secret"), "test-value");
   document.querySelector('[data-tab="characters"]').click();
   $("characterList").firstElementChild.click();
-  $("profileProvider").value = "Gemini";
-  $("profileProvider").dispatchEvent(new Event("change"));
+  if (!$("playVoice").title.includes("Sulafat"))
+    throw Error("Built-in character voice");
   $("profileVoice").click();
-  if (!$("voicePicker").open) throw Error("Voice picker missing");
+  if ($("voicePicker").hidden) throw Error("Voice picker missing");
+  voiceService("Cartesia").click();
+  if (!$("browseVoices").hidden || $("voiceKeyForm").hidden)
+    throw Error("Missing voice key prompt");
+  await bridge.ask("preview", "voice-key");
+  voiceService("Gemini").click();
   $("addVoice").click();
   $("bySample").click();
   if ($("consentFile").disabled)
     throw Error("Missing Gemini consent recording");
   $("backVoices").click();
+  await bridge.ask("preview", "voice-list");
   enterKey($("voiceSearch"), "puck");
   if ($("voiceList").childElementCount !== 1) throw Error("Voice search");
   const previewButton = $("voiceList").querySelector(".voicePreview");
   previewButton.click();
   if (
     audio.out?.config.voice !== "Puck" ||
-    $("profileVoice").textContent === "Puck" ||
-    !$("voicePicker").open
+    $("voiceName").textContent === "Puck" ||
+    $("voicePicker").hidden
   )
     throw Error("Preview changed selection");
   if (
@@ -1290,10 +1642,13 @@ if (state.smoke) {
   )
     throw Error("Dropdown arrow missing");
   $("voiceList").querySelector(".voiceChoice").click();
-  if ($("profileVoice").textContent !== "Puck" || $("voicePicker").open)
+  if ($("voiceName").textContent !== "Puck" || !$("voicePicker").hidden)
     throw Error("Voice selection");
   $("cancelProfile").click();
-  $("tabs").children[2].click();
+  $("confirmYes").click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  if (!$("profileForm").hidden) throw Error("Discard character edits");
+  $("tabs").children[3].click();
   $("provider").value = "Gemini";
   $("provider").dispatchEvent(new Event("change"));
   if ($("secret").value !== "test-value") throw Error("TTS to ASR draft");
@@ -1306,7 +1661,7 @@ if (state.smoke) {
   )
     throw Error("Missing shared key draft");
   enterKey($("key-Gemini"), "replacement");
-  $("tabs").children[1].click();
+  $("tabs").children[2].click();
   if ($("secret").value !== "replacement") throw Error("Store to TTS draft");
   await saveKeys();
   if (!prefs.ready("tts") || !prefs.ready("asr"))
@@ -1314,7 +1669,7 @@ if (state.smoke) {
   settings("asr");
   if (!/^•{16}$/.test($("secret").value)) throw Error("ASR mask");
   enterKey($("secret"), "");
-  $("tabs").children[1].click();
+  $("tabs").children[2].click();
   $("testVoice").click();
   if (audio.out || !$("testResult").textContent.includes("API key"))
     throw Error("Preview used deleted key");
@@ -1352,7 +1707,60 @@ if (state.smoke) {
     throw Error("Image removal failed");
   input.value = "";
   input.dispatchEvent(new Event("input"));
-  if (uploads.images.length) throw Error("Stale uploads");
+  if (uploads.items.length) throw Error("Stale uploads");
+  // Drop real files on the window: a picture, text and a PDF.
+  const settled = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    while (uploads.busy)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  const letter = "BT /F1 18 Tf 20 100 Td (Hello from a PDF) Tj ET";
+  const page = [
+    "%PDF-1.4",
+    "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj",
+    "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj",
+    "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj",
+    "4 0 obj<</Length " + letter.length + ">>stream",
+    letter,
+    "endstream endobj",
+    "5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj",
+    "trailer<</Root 1 0 R>>",
+  ].join("\n");
+  const dropped = new DataTransfer();
+  dropped.items.add(new File([sample], "mark.png", { type: "image/png" }));
+  dropped.items.add(new File(["Xin chào từ tệp"], "ghi-chú.md"));
+  dropped.items.add(new File([page], "letter.pdf"));
+  const drag = (type) =>
+    document.body.dispatchEvent(
+      new DragEvent(type, {
+        dataTransfer: dropped,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  input.value = "Summarize";
+  if (drag("dragover") || !document.body.classList.contains("dropping"))
+    throw Error("Drag was not accepted");
+  await bridge.ask("preview", "dropping");
+  drag("drop");
+  await settled();
+  if (
+    document.body.classList.contains("dropping") ||
+    input.value !== "Summarize [Image #1] [File #1] [File #2] " ||
+    uploads.items[1]?.text !== "Xin chào từ tệp" ||
+    !uploads.items[2]?.text.includes("Hello from a PDF")
+  )
+    throw Error(
+      "Dropped files: " + input.value + " " + $("notice").textContent,
+    );
+  await bridge.ask("preview", "attached");
+  $("attachments").children[1].click();
+  if (uploads.items.length !== 2 || input.value.includes("[File #1]"))
+    throw Error("File removal failed");
+  uploads.restore([]);
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  console.log("Dropped picture, text and PDF OK");
   console.log("Image insertion and removal OK");
   const fixture = document.createElement("canvas");
   const paint = fixture.getContext("2d");
@@ -1403,7 +1811,7 @@ if (state.smoke) {
   }
   console.log("Camera and screen frame refresh and stop sharing OK");
   input.value = "Keep my draft";
-  $("talk").click();
+  switchMode("talk");
   if (!$("composer").hidden || $("voice").hidden) throw Error("Talk controls");
   $("text").click();
   if (audio.mic || input.value !== "Keep my draft")
@@ -1414,13 +1822,14 @@ if (state.smoke) {
   if (c.rows.length) throw Error("IME submit");
   input.value = "Hello";
   typed();
-  if (!$("prefs").open || $("preview").textContent !== "Hello" || c.rows.length)
+  if (!flow.open || input.value !== "Hello" || c.rows.length)
     throw Error("Missing setup");
+  $("setupLater").click();
+  if (flow.open || input.value !== "Hello") throw Error("Lost draft");
+  await checkSetup();
+  settings("llm");
   await bridge.ask("preview", "settings");
-  $("cancel").click();
-  if (input.value !== "Hello") throw Error("Lost draft");
-  typed();
-  $("tabs").children[1].click();
+  $("tabs").children[2].click();
   if ($("provider").value !== "Gemini") throw Error("TTS selection");
   if ($("testArea").hidden) throw Error("Missing test button");
   $("testVoice").click();
@@ -1435,15 +1844,126 @@ if (state.smoke) {
   if (audio.out || !$("testResult").textContent.includes("stopped"))
     throw Error("Test stop");
   await bridge.ask("preview", "tts");
-  $("tabs").children[2].click();
+  $("tabs").children[3].click();
   if ($("provider").value !== "Gemini" || $("secret").value !== "fixture")
     throw Error("ASR selection");
-  $("tabs").children[0].click();
+  $("tabs").children[1].click();
   $("account").click();
   if ($("browser").hidden) throw Error("Subscription");
   $("api").click();
   $("secret").value = "fixture";
   $("secret").dispatchEvent(new Event("input"));
   await saveKeys();
+  input.value = "Check my files";
+  typed();
   bridge.send("layoutsChecked");
+  // Walk a new user through every step, with a mistyped key along the way.
+  async function until(test, message) {
+    for (let i = 0; i < 100; i++) {
+      if (test()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw Error("Setup: " + message);
+  }
+  async function checkSetup() {
+    const body = $("setupBody");
+    const press = (text) => {
+      const target = [...body.querySelectorAll("button")].find((b) =>
+        b.textContent.includes(text),
+      );
+      if (!target) throw Error("Setup button: " + text);
+      target.click();
+    };
+    const shows = (text) =>
+      until(() => $("setupTitle")?.textContent.includes(text), text);
+    const before = { ...s, methods: { ...s.methods } };
+    input.value = "";
+    if (!flow.needed()) throw Error("New profile skipped setup");
+    flow.start();
+    press("Mizune");
+    if (current.character !== "mizune" || book.chats.length !== 1)
+      throw Error("Setup character");
+    press("Yumi");
+    await bridge.ask("preview", "setup-character");
+    press("Continue");
+    await shows("Connect Yumi");
+    await bridge.ask("preview", "setup-brain");
+    press("ChatGPT");
+    await shows("didn’t finish");
+    await bridge.ask("preview", "setup-retry");
+    press("Choose another way");
+    press("API key");
+    press("Connect OpenAI");
+    if (!body.querySelector("[role=alert]").textContent)
+      throw Error("Empty key accepted");
+    $("setupKey").value = "rejected";
+    press("Connect OpenAI");
+    await until(
+      () => body.querySelector("[role=alert]").textContent.includes("accept"),
+      "rejected key",
+    );
+    await bridge.ask("preview", "setup-key");
+    if (prefs.ready("llm")) throw Error("Rejected key saved");
+    $("setupKey").value = "fixture";
+    press("Connect OpenAI");
+    await shows("What can Yumi do");
+    await bridge.ask("preview", "setup-tasks");
+    press("Just chat");
+    await shows("Talk out loud");
+    if (s.hermes || !prefs.ready("llm")) throw Error("Setup choices");
+    await bridge.ask("preview", "setup-voice");
+    $("setupKey").value = "fixture";
+    press("Turn on voice");
+    await until(() => $("tour").open, "tour");
+    if (!prefs.ready("tts") || !prefs.ready("asr") || flow.needed())
+      throw Error("One key did not finish setup");
+    await bridge.ask("preview", "tour");
+    for (let i = 0; i < 4; i++) $("tourNext").click();
+    if ($("tour").open) throw Error("Tour did not finish");
+    // Return to a disconnected profile for the checks that follow.
+    settings("keys");
+    for (const p of ["OpenAI", "Gemini"]) enterKey($("key-" + p), "");
+    $("hermes").checked = true;
+    await saveKeys();
+    s.asr = before.asr;
+    if (prefs.ready("llm") || prefs.ready("asr")) throw Error("Setup reset");
+    // An interrupted Talk resumes at the missing piece only.
+    $("talk").click();
+    await shows("Connect Yumi");
+    if (!$("setupProgress").hidden) throw Error("Repair showed all steps");
+    $("setupLater").click();
+    $("text").click();
+    showUpdate({ status: "ready", version: "9.9.9", current: "0.0.0" });
+    await bridge.ask("preview", "update");
+    $("laterUpdate").click();
+    showUpdate({ status: "ready", version: "9.9.9", current: "0.0.0" });
+    if (!$("update").hidden) throw Error("Dismissed update came back");
+    for (const [opener, menu] of [
+      ["view", "viewMenu"],
+      ["add", "addMenu"],
+    ]) {
+      $(opener).click();
+      const box = $(menu).getBoundingClientRect();
+      const anchor = $(opener).getBoundingClientRect();
+      if (
+        !box.width ||
+        box.left < 0 ||
+        box.top < 0 ||
+        box.right > innerWidth ||
+        box.bottom > innerHeight ||
+        Math.min(
+          Math.abs(box.top - anchor.bottom),
+          Math.abs(anchor.top - box.bottom),
+        ) > 12
+      )
+        throw Error("Menu placement: " + menu);
+      await bridge.ask("preview", "menu-" + opener);
+      $(menu).hidePopover();
+    }
+    notice("Couldn’t reach Gemini.", "tts");
+    if (!$("notice").querySelector("button")) throw Error("No way to recover");
+    await bridge.ask("preview", "notice");
+    notice("");
+    console.log("First-run setup, repair, tour and update notice OK");
+  }
 }

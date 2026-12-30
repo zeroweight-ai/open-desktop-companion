@@ -1,5 +1,15 @@
-import { Transcript, PauseModel, interruption, spoken } from "./core.mjs";
+import { guessCue } from "./reactions.mjs";
+import {
+  Transcript,
+  PauseModel,
+  interruption,
+  sentences,
+  spoken,
+} from "./core.mjs";
 import { MotionTrack } from "./motion.mjs";
+import { LipTrack } from "./lips.mjs";
+// Read the lips this far ahead, to cover the trip to the character's window.
+const lipLead = 0.05;
 const bridge = window.zw;
 function radio(a, kind, data) {
   bridge.send("radio", {
@@ -9,10 +19,6 @@ function radio(a, kind, data) {
     data,
     ...(kind === "open" ? a.config : {}),
   });
-}
-function firstSentence(text) {
-  if (/[<{`]|https?:\/\//.test(text)) return;
-  return text.match(/^[\s\S]*?(?:[!?。！？]+|[a-z]{2,}\.(?=\s|$))\s*/i)?.[0];
 }
 const idleMs = 30000;
 const loaded = new WeakSet();
@@ -65,11 +71,9 @@ export class AudioSession {
     if (
       !offset &&
       !final &&
-      ["OpenRouter", "Deepgram", "ElevenLabs"].includes(
-        this.out.config.provider,
-      )
+      ["OpenRouter", "ElevenLabs"].includes(this.out.config.provider)
     ) {
-      const chunk = firstSentence(text);
+      const chunk = sentences(text, true);
       if (!chunk) return;
       this.split.set(row, chunk.length);
       this.feed(chunk, true);
@@ -104,12 +108,19 @@ export class AudioSession {
           : prefix.length / 15;
         if (a.alignedLength > before ? a.playedLength <= before : elapsed < due)
           break;
+        a.feeling = cue;
         this.ui.react?.(cue);
       }
       a.nextCue++;
     }
   }
   queue = [];
+  // True through the pauses between words, unlike the loudness. A longer wait
+  // for more speech, such as during a tool call, counts as not speaking.
+  get speaking() {
+    const a = this.out;
+    return !!a?.playing && a.ctx.currentTime < a.until + 0.8;
+  }
   stopOutput(result = "stopped", detail = "") {
     if (result !== "done") this.queue.length = 0;
     const a = this.out;
@@ -150,7 +161,7 @@ export class AudioSession {
     this.stopOutput("error", message);
     if (!test) {
       this.ui.failed?.();
-      this.ui.notice(message);
+      this.ui.notice(message, "tts");
     }
   }
   testVoice(options, report) {
@@ -180,9 +191,15 @@ export class AudioSession {
       spokenLength: 0,
       nextCue: 0,
       sent: 0,
+      lips: new LipTrack(),
     });
     if (this.ui.motionEnabled?.())
-      a.motion = new MotionTrack(a.id, (data) => bridge.send("motion", data));
+      a.motion = new MotionTrack(
+        a.id,
+        (data) => bridge.send("motion", data),
+        () =>
+          this.ui.motionStyle?.(a.feeling || a.cue || guessCue(a.row?.text)),
+      );
     a.gain = ctx.createGain();
     a.analyser = ctx.createAnalyser();
     a.analyser.fftSize = 512;
@@ -205,7 +222,8 @@ export class AudioSession {
       // Tie gestures to scheduled output, independent of the loudness gate.
       if (time >= a.start && !a.playing) {
         a.playing = true;
-        if (a.cue) this.ui.react?.(a.cue);
+        const cue = a.cue || (!a.row?.waiting && guessCue(a.row?.text));
+        if (cue) this.ui.react?.(cue);
       }
       if (a.playing) this.playInlineCues(a, time - a.start);
       if (time >= a.start && value && !a.started) {
@@ -214,7 +232,19 @@ export class AudioSession {
         a.report?.("playing");
       }
       const frame = a.motion?.at(time);
-      if (value || a.value || frame !== a.lastFrame) this.ui.pose(value, frame);
+      const lips = a.start
+        ? a.lips.at(time + lipLead, a.start, frame)
+        : undefined;
+      const { speaking } = this;
+      if (
+        value ||
+        a.value ||
+        lips?.MouthOpen ||
+        frame !== a.lastFrame ||
+        speaking !== a.speaking
+      )
+        this.ui.pose(value, frame, lips);
+      a.speaking = speaking;
       a.lastFrame = frame;
       a.value = value;
       a.raf = requestAnimationFrame(update);
@@ -243,7 +273,9 @@ export class AudioSession {
     if (!a || a.finished) return;
     let rest = text.slice(a.sent);
     if (!final) {
-      rest = firstSentence(rest);
+      // Speak as soon as there is a sentence. Later ones wait until there is
+      // enough for a natural delivery, and go out together if several are ready.
+      rest = sentences(rest);
       if (!rest || (a.sent && rest.length < 24)) return;
     }
     const clean = spoken(rest);
@@ -271,15 +303,19 @@ export class AudioSession {
       return;
     }
     if (m.event === "alignment") {
-      const { words, start, chars, charStartTimesMs } = m.data;
+      const { words, start, chars, charStartTimesMs, base = 0 } = m.data;
       const list = words || chars,
-        times = start || charStartTimesMs?.map((t) => t / 1000);
-      if (list && times)
+        times = (start || charStartTimesMs?.map((t) => t / 1000))?.map(
+          (t) => t + base,
+        );
+      if (list && times) {
+        a.lips.spell(list, times);
         for (let i = 0; i < list.length && a.words.length < 4096; i++) {
           const word = words ? list[i] + " " : list[i];
           a.alignedLength += word.trim().length;
           a.words.push({ word, start: times[i] });
         }
+      }
     }
     if (m.event === "pcm" && m.data.length >= 2) {
       if (m.offset !== a.offset || m.data.length % 2) {
@@ -313,6 +349,7 @@ export class AudioSession {
       a.until = when + buf.duration;
       a.offset += pcm.length;
       a.motion?.schedule(buf, when, rate);
+      a.lips.push(pcm, when, rate);
     }
     if (m.event === "done") {
       a.complete = true;
@@ -331,10 +368,11 @@ export class AudioSession {
   }
   async listen() {
     if (this.mic) return;
+    const { asr, language } = this.ui.settings();
     const a = (this.mic = {
       lane: "mic",
       id: crypto.randomUUID(),
-      config: { provider: this.ui.settings().asr },
+      config: { provider: asr, language },
       t: new Transcript(),
       last: 0,
       frames: [],
@@ -377,7 +415,7 @@ export class AudioSession {
       node.onprocessorerror = () => {
         if (this.mic === a) {
           this.closeMic();
-          this.ui.notice("Microphone processing stopped. Restart voice input.");
+          this.ui.notice("The microphone stopped. Tap to talk again.");
         }
       };
       node.port.onmessage = ({ data }) => this.capture(a, data);
@@ -398,7 +436,8 @@ export class AudioSession {
       if (a === this.mic) {
         this.closeMic();
         this.ui.notice(
-          "Microphone or echo control unavailable. Check microphone permissions and restart Talk.",
+          "ZeroWeight can’t use your microphone. Allow it, then tap to talk again.",
+          "microphone",
         );
       }
     }
@@ -487,6 +526,13 @@ export class AudioSession {
     const a = this.mic;
     if (!a || a.released) return;
     if (!a.node || !a.id || (!a.last && !a.t.text)) return this.closeMic();
+    // Nothing was said since the last message, only noise. Just stop.
+    if (
+      !a.t.text &&
+      a.config.provider !== "OpenRouter" &&
+      performance.now() - a.last > 1200
+    )
+      return this.closeMic();
     a.released = true;
     clearTimeout(a.timer);
     clearTimeout(a.idleTimer);
@@ -499,11 +545,12 @@ export class AudioSession {
     a.deadline = setTimeout(
       () => {
         if (this.mic !== a) return;
-        if (a.t.parts.length && !a.t.partial) return this.commit(a);
+        // The service never finalized it, so send the words shown so far.
+        if (a.t.text) return this.commit(a);
+        // Stopping is deliberate, so silence isn't a problem to report.
         this.closeMic();
-        this.ui.notice("No final transcript. Review any captured draft.");
       },
-      a.config.provider === "OpenRouter" ? 31000 : 2600,
+      a.config.provider === "OpenRouter" ? 31000 : a.t.text ? 2600 : 1500,
     );
   }
   disconnect(a) {
@@ -552,8 +599,9 @@ export class AudioSession {
     const a = this.mic;
     if (!a?.id || a.id !== m.id || !a.t.apply(m)) return;
     if (m.event === "error") {
+      const stopping = a.released;
       this.closeMic();
-      this.ui.notice(m.data);
+      if (!stopping) this.ui.notice(m.data, "asr");
       return;
     }
     if (m.event === "ready") {

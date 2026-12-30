@@ -60,3 +60,9 @@ All 46 tests passed. The bundled AIAgent used a simulated provider stream to inv
 ## 16 December 2026 · Disk-backed speech playback
 
 All 49 tests passed. The simulated Web Audio clock drained 90 seconds of 24 kHz PCM from 900 packets through the real temporary file. Every sample matched in order. Up to two seconds were scheduled ahead, plus the initial 50 ms start lead. The file handle closed after completion, replacement, Stop, provider failure and reset. A simulated storage error canceled the transport. A split MP3 fixture decoded to 4,608 samples at 44.1 kHz. Packaged macOS playback scheduled all 72,000 muted samples across three seconds with chat hidden, rendered five distinct ONNX poses and completed. Windows file cleanup and live provider playback remain unverified.
+
+## 29 December 2026 · First-run setup, redesign and updates
+
+All 104 unit tests and 12 integration tests passed. Development and packaged macOS arm64 smoke runs passed. They walk a new profile through every setup step with a failed sign-in, an empty key and a rejected key, then finish the tour, reopen setup from Talk with a missing connection, and check menu placement, both themes and a dismissed update notice. Invalid keys were sent to all seven key-check endpoints to confirm how each one rejects them. Valid keys, live ChatGPT and Claude sign-in, and microphone permission prompts were not exercised.
+
+Update tests use simulated feeds and a simulated installer. The signing options were run ad hoc on a copy of the app, which verified and passed smoke with hardened runtime. No Developer ID was available, so notarization and a real download, install and restart remain unverified. Windows was not tested.

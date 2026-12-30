@@ -41,8 +41,13 @@ def run():
                 continue
             if active != ident:
                 active = ident
-                segment = models.segment(models.presets["neutral"].style, seed=None,
+                style = msg["style"]
+                segment = models.segment(models.presets[style].style, seed=None,
                                          cache_mode="sliding")
+            elif msg["style"] != style:
+                # A new feeling mid-sentence blends in over the next blocks.
+                style = msg["style"]
+                segment.set_style(models.presets[style].style)
             # Chunks start at exact 40 ms boundaries. Only the last can be short.
             rate = msg["rate"]
             samples = np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4")

@@ -266,3 +266,58 @@ test("Gemini rejects empty audio streams", async (t) => {
     ["ready", "error"],
   );
 });
+
+test("transcription language reaches every service, and automatic sends none", async () => {
+  const open = async (provider, language) => {
+    const { sockets, route } = fixture();
+    await route({ lane: "mic", id: 1, provider, language, kind: "open" });
+    sockets[0].emit("open");
+    return {
+      url: sockets[0].url,
+      codes:
+        sockets[0].writes[0]?.setup?.inputAudioTranscription?.languageCodes,
+    };
+  };
+  for (const auto of [undefined, "auto", "klingon", "constructor"]) {
+    const { url } = await open("Deepgram", auto);
+    assert.match(url, /model=flux-general-multi-v1\.5&encoding/);
+    assert.ok(!(await open("ElevenLabs", auto)).url.includes("language_code"));
+    assert.deepEqual((await open("Gemini", auto)).codes, []);
+  }
+  assert.match((await open("Deepgram", "vi")).url, /&language_hint=vi&/);
+  assert.match((await open("Deepgram", "zh")).url, /&language_hint=zh-CN&/);
+  assert.match((await open("Deepgram", "en")).url, /model=flux-general-en&/);
+  assert.match((await open("ElevenLabs", "vi")).url, /&language_code=vi&/);
+  assert.deepEqual((await open("Gemini", "vi")).codes, ["vi-VN"]);
+  // Deepgram has no Lao, so a choice made for another service is ignored.
+  assert.ok(!(await open("Deepgram", "lo")).url.includes("language_hint"));
+});
+
+test("Deepgram voices each sentence at once and ends after the last one", async () => {
+  const { sockets, events, route } = fixture();
+  const req = { lane: "out", id: 1 };
+  await route({ ...req, provider: "Deepgram", kind: "open" });
+  const [ws] = sockets;
+  ws.emit("open");
+  const flushes = () => ws.writes.filter((m) => m.type === "Flush").length;
+  const done = () => events.some((e) => e.event === "done");
+  await route({ ...req, kind: "write", data: "One. " });
+  assert.equal(flushes(), 1);
+  ws.receive({ type: "Flushed" });
+  assert.equal(done(), false, "more text can still come");
+  await route({ ...req, kind: "write", data: "Two. " });
+  await route({ ...req, kind: "finish", data: "Three." });
+  assert.equal(flushes(), 3);
+  ws.receive({ type: "Flushed" });
+  assert.equal(done(), false, "the last sentence is still coming");
+  ws.receive({ type: "Flushed" });
+  assert.equal(done(), true);
+
+  await route({ ...req, id: 2, provider: "Deepgram", kind: "open" });
+  sockets[1].emit("open");
+  for (let i = 0; i < 30; i++)
+    await route({ ...req, id: 2, kind: "write", data: "More. " });
+  await route({ ...req, id: 2, kind: "finish", data: "End." });
+  assert.ok(!events.some((e) => e.event === "error"), "stays under the limit");
+  assert.equal(sockets[1].writes.at(-1).type, "Flush");
+});

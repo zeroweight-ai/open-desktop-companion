@@ -1,6 +1,13 @@
 import chats from "../desktop/chats.cjs";
+import { confirmAction } from "./confirm.mjs";
 const $ = (id) => document.getElementById(id);
 const wide = window.matchMedia("(min-width: 1080px)");
+export const confirmDelete = (chat) =>
+  confirmAction(
+    "Delete “" + chats.titleFor(chat) + "”?",
+    "Its messages will be gone for good.",
+    "Delete chat",
+  );
 export function sidebar({
   select,
   create,
@@ -55,11 +62,10 @@ export function sidebar({
     rename(editing, title);
   };
   $("dismissEdit").onclick = () => menu.close();
-  $("deleteChat").onclick = () => {
-    if (!confirm("Delete this chat and its messages? This cannot be undone."))
-      return;
+  $("deleteChat").onclick = async () => {
+    const chat = editing;
     menu.close();
-    remove(editing);
+    if (await confirmDelete(chat)) remove(chat);
   };
   function showPreview(open, chat, preview) {
     const name = open.querySelector("strong");
@@ -97,39 +103,44 @@ export function sidebar({
       more.onclick = () => edit(chat);
       list.append(row);
     }
-    if (!list.childElementCount) list.textContent = "No chats found";
+    if (!list.childElementCount) {
+      const clear = document.createElement("button");
+      clear.textContent = "Clear search";
+      clear.className = "quiet";
+      clear.onclick = () => {
+        filter.value = "";
+        draw();
+        filter.focus();
+      };
+      list.append("No chats match.", clear);
+    }
   }
   const chooser = $("createChat");
-  const form = $("newChatForm");
   $("newChat").onclick = () => {
-    const choices = form.querySelector(".characterChoices");
+    const choices = chooser.querySelector(".characterChoices");
     choices.replaceChildren();
     for (const id of Object.keys(characters())) {
-      const label = document.createElement("label"),
-        img = new Image(),
-        radio = document.createElement("input");
+      const option = document.createElement("button"),
+        img = new Image();
+      option.type = "button";
+      option.value = id;
+      option.className = "choice";
       img.src = image(id);
       img.alt = "";
-      radio.type = "radio";
-      radio.name = "companion";
-      radio.required = true;
-      radio.value = id;
-      label.append(img, characterName(id), radio);
-      choices.append(label);
+      option.append(img, characterName(id));
+      option.onclick = () => {
+        chooser.close();
+        filter.value = "";
+        dismiss();
+        create(id);
+      };
+      choices.append(option);
     }
-    form.elements.companion.value = defaultCharacter();
     chooser.showModal();
-    form.querySelector(":checked").focus();
+    for (const option of choices.children)
+      if (option.value === defaultCharacter()) option.focus();
   };
   $("cancelCreate").onclick = () => chooser.close();
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const character = form.elements.companion.value;
-    chooser.close();
-    filter.value = "";
-    dismiss();
-    create(character);
-  };
   $("sidebarToggle").onclick = () =>
     toggle(!document.body.classList.contains("sidebarOpen"));
   $("collapse").onclick = () => toggle(false);

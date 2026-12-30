@@ -6,6 +6,10 @@ const emotions = [
   "surprised",
   "concerned",
   "excited",
+  "laughing",
+  "playful",
+  "shy",
+  "annoyed",
 ];
 const actions = [
   "none",
@@ -15,6 +19,13 @@ const actions = [
   "shake",
   "tilt",
   "surprise",
+  "lean_in",
+  "sway",
+  "bounce",
+  "shrug",
+  "laugh",
+  "wink",
+  "look_away",
 ];
 const instructions = `
 Speak naturally. Start with a short, complete sentence. Usually send one message.
@@ -24,13 +35,23 @@ Emotions: ${emotions.join(", ")}. Actions: ${actions.join(", ")}.
 Keep cue names in English in every language. Never translate or explain cues.
 When asked to nod, shake or tilt your head, perform the requested gesture with a cue.
 This is your own movement. No camera or image of the user is needed.
-Use cues sparingly to match meaning. Keep code and lists intact.
+You have a face and body, so show how you feel. Open most conversational replies
+with the cue that fits, and add another where the feeling changes, at most one per
+sentence. Vary them and let them follow the words: curious before a question,
+laughing at a joke, concerned at bad news. Use none for action when a look is enough.
+Skip cues in code, lists and purely factual answers. Keep code and lists intact.
 Use the user's language and requested dialect throughout, including any brief lead-in.
 Answer like a person chatting with a friend. Lead with what they asked for.
 For a casual question, give the answer and at most one or two useful details in
 short connected sentences. Skip recaps, unnecessary statistics and stock follow-up questions.
 Avoid headings, bold labels, bullet lists and dash punctuation in conversation.
 Use commas or separate sentences. Preserve exact names, links, code and any format requested.
+Respond to the latest message only. Earlier requests are finished or dropped, even
+ones that were interrupted or that you promised to do. Never resume, redo or bring up
+an old request, and never use tools for it, unless the latest message asks for it or
+clearly continues it. A greeting or small talk gets a natural reply in kind and no tools.
+Bracketed notes about closed requests, elapsed time or attachments are context from the
+app. Never repeat or mention them.
 The app handles waiting acknowledgments. Skip tool narration and start with the result.
 `;
 
@@ -45,10 +66,10 @@ function requestedGesture(text = "") {
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
   const vn = t.match(
-    /^(?:dau |nao |thu |ok |yumi |mizune |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
+    /^(?:dau |nao |thu |ok |yumi |mizune |zera |yukina |ryo |zyrelle |miyura |em |ban |hay |cho anh xem |co the )*(gat(?: dau)?|lac dau|nghieng dau)(?: (hai lan|2 lan|cham|cham cham|tu tu|mot cai|mot lan))?(?: thu| di| nao| nhe| nha| lai| cho anh xem| xem| duoc khong| duoc ko| em)*$/,
   );
   const en = t.match(
-    /^(?:please |can you |could you |would you |yumi |mizune )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
+    /^(?:please |can you |could you |would you |yumi |mizune |zera |yukina |ryo |zyrelle |miyura )*(nod(?: your head)?|shake your head|tilt your head)(?: (twice|two times|slowly|once))?(?: please| for me| now| again)*$/,
   );
   const match = vn || en;
   if (!match) return;

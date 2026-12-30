@@ -36,7 +36,6 @@ module.exports = function routerAudio(a, secret, send, timeout) {
         ? {
             model: "openai/whisper-1",
             input_audio: { format: "wav", data: wav(Buffer.concat(chunks)) },
-            language: "en",
           }
         : {
             model: "mistralai/voxtral-mini-tts-2603",
