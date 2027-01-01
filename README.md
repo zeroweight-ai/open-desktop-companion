@@ -87,7 +87,7 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 
 The Mac app is signed by ZEROWEIGHT TECHNOLOGY COMPANY LIMITED and notarized by Apple. The Windows installer isn’t signed yet. We plan to apply to the [SignPath Foundation](https://signpath.org), which signs open source projects for free.
 
-- **What we sign:** only installers built from this repository. Everything in it that ZeroWeight AI made is under the [MIT license](LICENSE), including the characters, the motion models and the VTubify engine.
+- **What we sign:** only installers built from this repository. ZeroWeight AI made the characters, the motion models and the VTubify engine, and all of them are open source. See [License](#license).
 - **Who approves:** ZeroWeight AI maintainers write and review changes, and a maintainer approves each release by hand.
 - **Privacy:** the app sends messages, speech and images only to the services you connect, and checks GitHub for updates. See [data sharing and costs](docs/guide.md#data-credentials-and-costs).
 - **Uninstall:** on Windows, use **Settings → Apps → Installed apps**. On a Mac, move the app to the Trash. Your chats and settings stay on the computer until you delete the ZeroWeight folder in `%APPDATA%` or `~/Library/Application Support`.
