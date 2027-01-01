@@ -179,7 +179,7 @@ function pose(...args) {
 const connections = require("./connections.cjs")(home, smoke);
 const { key, entry: ensure } = connections;
 const release = require("../package.json");
-// Squirrel replaces a macOS app only when both versions share a real signature.
+// A macOS app is replaced only when both versions share a real signature.
 function signed() {
   if (smoke || !app.isPackaged || process.platform !== "darwin") return false;
   const bundle = path.resolve(process.execPath, "../../..");
@@ -193,10 +193,11 @@ function signed() {
 function installer() {
   if (process.platform !== "win32")
     return signed()
-      ? macUpdater(
-          require("electron").autoUpdater,
-          path.join(home, "update-download"),
-        )
+      ? macUpdater({
+          app,
+          bundle: path.resolve(process.execPath, "../../.."),
+          folder: path.join(home, "update-download"),
+        })
       : null;
   // Only the installed copy has an uninstaller. A copied folder cannot update.
   const folder = path.dirname(process.execPath);

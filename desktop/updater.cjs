@@ -1,6 +1,6 @@
 // Updates come from one static JSON file per platform, written by
-// scripts/release.mjs. A signed macOS build installs through Squirrel, which
-// accepts only builds with the same signature. Windows runs the new installer
+// scripts/release.mjs. A signed macOS build installs through mac-updater.cjs,
+// which accepts only builds with the same signature. Windows runs the new installer
 // silently after checking its hash. Other builds link to the download.
 const hour = 3600000;
 
@@ -17,7 +17,7 @@ module.exports = function updater({
   version,
   feed,
   page,
-  installer, // Electron's autoUpdater or the Windows one below, or null.
+  installer, // The one in mac-updater.cjs, the Windows one below, or null.
   openPage,
   beforeInstall,
   notify,

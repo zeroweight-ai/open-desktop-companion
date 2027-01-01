@@ -15,12 +15,17 @@ const feed = {
     { version: "0.2.0", updateTo: { version: "0.2.0", url: address } },
   ],
 };
-function setup(t, { cut, ranges = true, url = address } = {}) {
+function setup(
+  t,
+  { cut, ranges = true, url = address, inside = "0.2.0", refused } = {},
+) {
   const folder = path.join(
     fs.mkdtempSync(path.join(os.tmpdir(), "zw-update-")),
     "files",
   );
-  t.after(() => fs.rmSync(path.dirname(folder), { recursive: true }));
+  t.after(() =>
+    fs.rmSync(path.dirname(folder), { recursive: true, force: true }),
+  );
   const asked = [];
   const limits = { cut };
   const send = async (target, { headers } = {}) => {
@@ -49,16 +54,39 @@ function setup(t, { cut, ranges = true, url = address } = {}) {
       headers: { "content-length": rest.length },
     });
   };
-  // Like Electron: reads the feed, then the ZIP that it names.
-  const squirrel = new EventEmitter();
-  squirrel.setFeedURL = (options) => (squirrel.feed = options.url);
-  squirrel.checkForUpdates = async () => {
-    const { releases } = await (await fetch(squirrel.feed)).json();
-    const file = await fetch(releases[0].updateTo.url);
-    squirrel.got = Buffer.from(await file.arrayBuffer());
-    squirrel.emit("update-downloaded");
+  const root = path.dirname(folder);
+  const make = (bundle, version) => {
+    fs.mkdirSync(path.join(bundle, "Contents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(bundle, "Contents/Info.plist"),
+      `<key>CFBundleShortVersionString</key>\n<string>${version}</string>`,
+    );
   };
-  const installer = mac(squirrel, folder, send);
+  const bundle = path.join(root, "apps/My App.app");
+  make(bundle, "0.1.0");
+  const app = new EventEmitter();
+  app.quit = () => app.emit("quit");
+  const got = [],
+    reopened = [];
+  const installer = mac({
+    app,
+    bundle,
+    folder,
+    send,
+    unpack: async (file, to) => {
+      got.push(fs.readFileSync(file));
+      make(path.join(to, "ZeroWeight AI.app"), inside);
+    },
+    verify: async (next, current) => {
+      assert.equal(current, bundle);
+      if (refused) throw Error("signed by someone else");
+    },
+    reopen: (target) => reopened.push(target),
+  });
+  const installed = () =>
+    /<string>(.*)</.exec(
+      fs.readFileSync(path.join(bundle, "Contents/Info.plist"), "utf8"),
+    )[1];
   const seen = [];
   const updates = updater({
     version: "0.1.0",
@@ -66,27 +94,31 @@ function setup(t, { cut, ranges = true, url = address } = {}) {
     installer,
     send,
     notify: (state) => seen.push({ ...state }),
+    beforeInstall: async () => {},
   });
   const until = async (status) => {
     while (updates.state().status !== status)
       await new Promise((r) => setTimeout(r, 2));
   };
-  return { folder, asked, limits, squirrel, updates, seen, until };
+  return {
+    ...{ folder, asked, limits, updates, seen, until },
+    ...{ app, bundle, got, reopened, installed },
+  };
 }
 
-test("a Mac update shows progress, arrives intact and leaves no files", async (t) => {
-  const { folder, squirrel, updates, seen, until } = setup(t);
+test("a Mac update shows progress, arrives intact and is unpacked before it is ready", async (t) => {
+  const { folder, got, installed, updates, seen, until } = setup(t);
   await updates.check();
   await until("ready");
-  assert.deepEqual(squirrel.got, zip);
+  assert.deepEqual(got, [zip]);
   const shown = seen.map((s) => s.percent).filter((p) => p !== undefined);
   assert.ok(shown.length > 3 && shown.at(-1) === 100);
   assert.deepEqual(
     shown,
     [...new Set(shown)].sort((a, b) => a - b),
   );
-  assert.equal(fs.existsSync(folder), false);
-  await assert.rejects(fetch(squirrel.feed));
+  assert.ok(fs.existsSync(path.join(folder, "next/ZeroWeight AI.app")));
+  assert.equal(installed(), "0.1.0", "the running app is left alone");
 });
 test("a stopped download continues where it left off", async (t) => {
   for (const ranges of [true, false]) {
@@ -100,24 +132,69 @@ test("a stopped download continues where it left off", async (t) => {
     u.limits.cut = 0;
     await u.updates.check();
     await u.until("ready");
-    assert.deepEqual(u.squirrel.got, zip);
+    assert.deepEqual(u.got, [zip]);
     assert.deepEqual(u.asked, [0, ranges ? size : 0]);
   }
 });
 test("leftover files are removed and a damaged part starts over", async (t) => {
-  const { folder, asked, squirrel, updates, until } = setup(t);
+  const { folder, asked, got, updates, until } = setup(t);
   fs.mkdirSync(folder);
   fs.writeFileSync(path.join(folder, "0.1.5.zip"), "old");
   fs.writeFileSync(path.join(folder, "0.2.0.zip.part"), Buffer.alloc(400000));
   await updates.check();
   await until("ready");
-  assert.deepEqual(squirrel.got, zip);
+  assert.deepEqual(got, [zip]);
   assert.equal(asked.length, 2);
-  assert.equal(fs.existsSync(folder), false);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["0.2.0.zip", "next"]);
 });
 test("an update address without encryption is refused", async (t) => {
   const { asked, updates, until } = setup(t, { url: "http://example.test/a" });
   await updates.check();
   await until("stopped");
   assert.deepEqual(asked, []);
+});
+test("restarting swaps the app at once and opens it again", async (t) => {
+  const { bundle, installed, reopened, updates, until } = setup(t);
+  await updates.check();
+  await until("ready");
+  await updates.install();
+  assert.equal(installed(), "0.2.0");
+  assert.deepEqual(reopened, [bundle]);
+});
+test("quitting normally installs too, without opening the app", async (t) => {
+  const { app, installed, reopened, updates, until } = setup(t);
+  await updates.check();
+  await until("ready");
+  app.quit();
+  assert.equal(installed(), "0.2.0");
+  assert.deepEqual(reopened, []);
+});
+test("a wrong signature or version is never installed or tried again", async (t) => {
+  for (const options of [{ refused: true }, { inside: "0.1.9" }]) {
+    const { app, asked, installed, folder, updates, until } = setup(t, options);
+    await updates.check();
+    await until("available");
+    app.quit();
+    assert.equal(installed(), "0.1.0");
+    assert.equal(asked.length, 1);
+    assert.deepEqual(fs.readdirSync(folder), ["failed"]);
+  }
+});
+test("a failed swap keeps the old app", async (t) => {
+  const { app, folder, installed, updates, until } = setup(t);
+  await updates.check();
+  await until("ready");
+  fs.rmSync(path.join(folder, "next"), { recursive: true });
+  app.quit();
+  assert.equal(installed(), "0.1.0");
+  assert.equal(fs.readFileSync(path.join(folder, "failed"), "utf8"), "0.2.0");
+});
+test("a folder that cannot be changed offers the download page", async (t) => {
+  const { asked, bundle, updates, until } = setup(t);
+  fs.chmodSync(path.dirname(bundle), 0o500);
+
+  await updates.check();
+  await until("available");
+  assert.deepEqual(asked, []);
+  fs.chmodSync(path.dirname(bundle), 0o700);
 });
