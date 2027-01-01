@@ -1,4 +1,5 @@
 import { paint } from "./colors.mjs";
+import { signInProblem } from "./signin.mjs";
 import {
   isConnected,
   keyPages,
@@ -194,7 +195,7 @@ export function onboarding({
     const mine = attempt;
     const result = await ask("connect", provider);
     if (mine !== attempt) return;
-    if (result) {
+    if (result && !result.failed) {
       state.connections = result;
       const models = result.models || [];
       const model = models.some((m) => m.slug === current().model)
@@ -212,7 +213,7 @@ export function onboarding({
     }
     show(
       "Sign-in didn’t finish",
-      "Nothing was changed. Try again, or choose another way to connect.",
+      signInProblem(result),
       focus(action("Try again", () => signIn(provider))),
       action("Choose another way", back, "quiet wide"),
     );

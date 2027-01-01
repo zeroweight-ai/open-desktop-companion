@@ -1,6 +1,6 @@
 {
   "name": "zeroweight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "private": true,
   "main": "desktop/main.cjs",
@@ -16,9 +16,12 @@
     "smoke": "npm run build && node scripts/run.mjs --smoke",
     "package": "npm run build && node scripts/package.mjs",
     "release": "npm run package && node scripts/release.mjs",
+    "test:motion": "cargo test --locked --manifest-path animation/worker/Cargo.toml",
     "test:integration": "node --test tests/*.integration.mjs",
     "replay": "node scripts/replay.mjs",
-    "package:win": "npm run build && node scripts/windows.mjs && node scripts/package.mjs win32-x64",
+    "package:intel": "npm run build && node scripts/runtime.mjs darwin-x64 && node scripts/package.mjs darwin-x64",
+    "release:intel": "npm run package:intel && node scripts/release.mjs darwin-x64",
+    "package:win": "npm run build && node scripts/runtime.mjs win32-x64 && node scripts/package.mjs win32-x64",
     "release:win": "npm run package:win && node scripts/release.mjs win32-x64"
   },
   "dependencies": {

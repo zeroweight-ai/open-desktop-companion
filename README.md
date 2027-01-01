@@ -1,7 +1,7 @@
 <h1><img src="docs/images/banner.webp" width="100%" alt="Open Desktop Companion by ZeroWeight AI, with Mizune, a catgirl with long pastel blue hair"></h1>
 
 <p align="center">
-  <a href="#download"><img src="docs/images/mac.webp" alt="Mac, Apple Silicon" height="30"></a>
+  <a href="#download"><img src="docs/images/mac.webp" alt="Mac" height="30"></a>
   <a href="#download"><img src="docs/images/windows.webp" alt="Windows, 64-bit" height="30"></a>
   <a href="#start-contributing"><img src="docs/images/node.webp" alt="Node 22.12 or newer" height="30"></a>
   <a href="LICENSE"><img src="docs/images/license.webp" alt="MIT license" height="30"></a>
@@ -32,7 +32,11 @@ All four come with the app. They are made by VTubify, a ZeroWeight AI product.
 
 ## Download
 
-The first release is on its way. Installers for Mac (Apple Silicon) and Windows (64-bit) will appear on the [releases page](https://github.com/zeroweight-ai/open-desktop-companion/releases), and the app will then keep itself up to date. Windows is still being tested.
+- [Mac with Apple Silicon](https://github.com/zeroweight-ai/open-desktop-companion/releases/latest/download/ZeroWeight-Mac-Apple-Silicon.dmg) (M1 or later, macOS 13.4 or later)
+- [Mac with Intel](https://github.com/zeroweight-ai/open-desktop-companion/releases/latest/download/ZeroWeight-Mac-Intel.dmg) (macOS 13.4 or later)
+- [Windows, 64-bit](https://github.com/zeroweight-ai/open-desktop-companion/releases/latest/download/ZeroWeight-Windows.exe). The installer isn’t signed yet, so Windows may warn you. Choose **More info**, then **Run anyway**.
+
+To check your Mac, open the Apple menu and choose **About This Mac**. The app keeps itself up to date. Older versions are on the [releases page](https://github.com/zeroweight-ai/open-desktop-companion/releases).
 
 You connect your own AI service, such as a ChatGPT plan or an API key from OpenAI, Claude or DeepSeek. Voice is optional and uses a separate key. The [user guide](docs/guide.md) covers setup, and [data sharing and costs](docs/guide.md#data-credentials-and-costs) explains what is sent where.
 
@@ -61,9 +65,9 @@ Check the [full build prerequisites](docs/guide.md#build-and-verify) before runn
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [desktop](desktop/)     | Electron main process, preload bridge, credentials and provider connections                                                                                 |
 | [ui](ui/)               | Chat panel, avatar renderer, audio capture and playback timing                                                                                              |
-| [workers](workers/)     | Python workers for Hermes and speech-driven motion                                                                                                          |
+| [workers](workers/)     | Python workers for Hermes                                                                                                                                   |
 | [engine](engine/)       | VTubify avatar format, runtime and WebGL renderer                                                                                                           |
-| [animation](animation/) | Speech-driven motion runtime and models                                                                                                                     |
+| [animation](animation/) | Speech-driven motion models and the Rust program that runs them                                                                                             |
 | [models](models/)       | Built-in characters                                                                                                                                         |
 | [scripts](scripts/)     | Build, packaging, replay and opt-in provider checks                                                                                                         |
 | [tests](tests/)         | Standalone tests and full runtime integration tests                                                                                                         |

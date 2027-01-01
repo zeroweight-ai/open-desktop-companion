@@ -1,6 +1,6 @@
 # ZeroWeight AI Desktop
 
-Available for macOS on Apple Silicon. The Windows x64 installer still needs device tests. The packaged app includes four built-in characters (Mizune, Kinako, Yumi and Yukina) and the Hermes Agent runtime. The built-in characters and motion models are made by VTubify, a ZeroWeight AI product.
+Available for Macs with Apple Silicon or Intel, on macOS 13.4 or later, and for Windows x64. The packaged app includes four built-in characters (Mizune, Kinako, Yumi and Yukina) and the Hermes Agent runtime. The built-in characters and motion models are made by VTubify, a ZeroWeight AI product.
 
 ## Run the companion
 
@@ -82,9 +82,9 @@ Replies use the lowest thinking level the model accepts so they start quickly. W
 
 The app keeps the shared instructions stable across text, speech and visual turns. Long chats drop older messages in batches so the remaining prefix can be reused. The prompt runs from shared rules to the character, then the relationship and memories. The last part stays fixed during a chat and is refreshed in a new chat, after an hour of quiet, when older messages are dropped, when the relationship level changes or when something is forgotten. [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) requests use one routing key per character, so new chats reuse the cached character prompt. [DeepSeek](https://api-docs.deepseek.com/guides/kv_cache/) handles prefix caching automatically. Claude API keys use the native [Messages API with prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Hermes manages its own provider cache markers. Cache eligibility, retention, write costs and discounts depend on the provider. Reusing an image can incur additional charges.
 
-The app stores settings, positions, chat sessions, memories and relationships as plaintext in Electron userData/companion.json. Keys use the system credential store under ZeroWeight Desktop. Manage provider keys in Settings → Saved keys or edit a key in any feature tab. Each provider shares one key across features, including edits made before saving. Clear the dots and save to delete that key for every feature. Cancel discards edits. The AI service, Voice and Listening tabs select providers and methods independently. General controls the default character and privacy settings.
+The app stores settings, positions, chat sessions, memories and relationships as plaintext in Electron userData/companion.json. On macOS, keys are in userData/keys.json, unencrypted and readable only by the current user, because the Keychain can ask for the computer password. On Windows, they are in Credential Manager under ZeroWeight Desktop. Manage provider keys in Settings → Saved keys or edit a key in any feature tab. Each provider shares one key across features, including edits made before saving. Clear the dots and save to delete that key for every feature. Cancel discards edits. The AI service, Voice and Listening tabs select providers and methods independently. General controls the default character and privacy settings.
 
-[ChatGPT plan sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses a local public client, PKCE, a short-lived loopback callback, verified identity and explicit plan permission. Select a model from the returned catalog. Browser credentials are encrypted by Electron safeStorage in connections.bin under userData. Disconnect clears the local credential and requests revocation for ChatGPT. Browser authorization and Disconnect take effect immediately. Save settings applies key changes and provider choices. Keys pasted during setup are checked first. Keys edited in Settings are checked on use.
+[ChatGPT plan sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses a local public client, PKCE, a short-lived loopback callback, verified identity and explicit plan permission. Select a model from the returned catalog. On macOS, browser credentials are in userData/accounts.json, with the same protection as keys.json. On Windows, Electron safeStorage encrypts them in connections.bin. Disconnect clears the local credential and requests revocation for ChatGPT. Browser authorization and Disconnect take effect immediately. Save settings applies key changes and provider choices. Keys pasted during setup are checked first. Keys edited in Settings are checked on use.
 
 Claude uses an Anthropic API key. Claude plan sign-in isn’t offered because [Anthropic’s terms](https://code.claude.com/docs/en/legal-and-compliance) restrict it in third-party apps.
 
@@ -113,14 +113,15 @@ For standalone tests, follow the [quick start](../README.md#start-contributing).
 | Variable           | Required directory contents                                                                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ZW_MODELS_DIR`    | A folder for each built-in character with its `.oac` and `.cover.webp`, such as `yumi/yumi.oac` and `yumi/yumi.cover.webp`. Defaults to `models/` |
-| `ZW_ANIMATION_DIR` | Animation project with `motion/`, `render/` and `checkpoints/`. Defaults to `animation/`                                                          |
+| `ZW_ANIMATION_DIR` | Animation project with `render/` and `checkpoints/`. Defaults to `animation/`                                                                     |
 
-Use Node 22.12 or newer, npm, Git and uv on the target architecture. The first developer setup downloads build inputs including the CPU dependencies pinned in `workers/motion-requirements.txt`. No first-chat installer runs.
+Use Node 22.12 or newer, npm, Git, uv and [Rust](https://rustup.rs) 1.88 or newer. The first developer setup downloads the pinned build inputs, and each build compiles the speech motion program. No first-chat installer runs.
 
 ```sh
 npm ci
 npm run setup
 npm test
+npm run test:motion
 npm run test:integration
 npm run replay
 npm run smoke
@@ -131,6 +132,7 @@ npm run package
 Setup fetches pinned Hermes sources and CPython. The ordinary build uses the local inputs. The packaging step may download Electron. Set ELECTRON_ZIP_DIR to the directory containing the matching official runtime archive to package offline. Build on each native OS in a separate workspace. Packaging replaces the generated output for that target.
 
 - macOS arm64 produces `release/ZeroWeight AI-darwin-arm64/ZeroWeight AI.app`. For an isolated offline check run `"release/ZeroWeight AI-darwin-arm64/ZeroWeight AI.app/Contents/MacOS/ZeroWeight AI" --smoke`. Sign nested Python libraries, native modules and Electron helpers before the outer bundle with hardened runtime and appropriate camera and audio entitlements. Notarize and staple before distribution.
+- On an Apple Silicon Mac, `npm run package:intel` and `npm run package:win` build for Intel Macs and Windows. `scripts/runtime.mjs` fetches Python and the libraries for that system and stops if one is missing. For Intel it compiles `cryptography`, which no longer publishes Intel Mac builds. Rosetta can run most of `--smoke` on the Intel app, but it pauses JavaScript for up to a second at a time, so the speech motion step times out there. Check that step on a real Intel Mac.
 - Windows x64 should produce `release/ZeroWeight AI-win32-x64/ZeroWeight AI.exe`. Run with `--smoke` on the target machine. Check native keyring loading, bundled Python paths, GPU acceleration, transparent mouse forwarding and media privacy settings before creating and signing an installer. No signed installer has been produced.
 - Smoke creates an isolated temporary profile. It uses the actual renderer, packaged Python transport and simulated model deltas. It makes no paid calls. Development smoke also saves two local UI screenshots in .build.
 - Optional paid transport checks use only the selected provider. Set ZW_TEST_KEY privately in the test environment and ZW_TEST_VOICE for Cartesia or ElevenLabs output. Run `node scripts/live.mjs Deepgram mic --allow-billing` or `node scripts/live.mjs Cartesia out --allow-billing`. The input check sends silence and verifies the socket stays open briefly. The output check requests a fixed sentence and counts PCM without playback. These do not establish recognition accuracy or conversational latency.
@@ -140,20 +142,21 @@ Setup fetches pinned Hermes sources and CPython. The ordinary build uses the loc
 The app checks for a new version 10 seconds after launch and every six hours. People can also use **Settings → General → Check for updates**. Update checks fetch one public JSON file and send no account or chat data.
 
 1. Raise `version` in `package.json`.
-2. On an Apple Silicon Mac, run `npm run release`, then `npm run release:win`. The Windows installer is built on the Mac from a pinned Windows Python and Windows packages. Nothing is uploaded.
-3. Upload every file in `release/updates` to one GitHub release and mark it as the latest. The script prints the command once both platforms are present and the macOS DMG is notarized. A release without one platform's files stops update checks on that platform.
+2. On an Apple Silicon Mac, run `npm run release`, `npm run release:intel` and `npm run release:win`. All three are built on that Mac. Nothing is uploaded.
+3. Upload every file in `release/updates` to one GitHub release and mark it as the latest. The script prints the command once all three are present and both macOS DMGs are notarized. A release without one platform's files stops update checks on that platform.
 
-| File                                 | Purpose                                                      |
-| ------------------------------------ | ------------------------------------------------------------ |
-| `ZeroWeight-<version>-arm64.dmg`     | First install on macOS                                       |
-| `ZeroWeight-<version>-*.zip`         | macOS update                                                 |
-| `ZeroWeight-Setup-<version>-x64.exe` | First install and update on Windows, with a `.blockmap` file |
-| `latest.yml`                         | Hash that the Windows updater checks before installing       |
-| `update-<platform>-<arch>.json`      | Version that the app checks                                  |
+| File                                             | Purpose                                                              |
+| ------------------------------------------------ | -------------------------------------------------------------------- |
+| `ZeroWeight-<version>-arm64.dmg`                 | First install on macOS                                               |
+| `ZeroWeight-<version>-*.zip`                     | macOS update                                                         |
+| `ZeroWeight-Setup-<version>-x64.exe`             | First install and update on Windows, with a `.blockmap` file         |
+| `ZeroWeight-Mac-*.dmg`, `ZeroWeight-Windows.exe` | The same installers under names that never change, for website links |
+| `latest.yml`                                     | Hash that the Windows updater checks before installing               |
+| `update-<platform>-<arch>.json`                  | Version that the app checks                                          |
 
 On macOS, automatic installs work only when both the installed app and the update are signed with the same Developer ID. The app must be in a writable folder such as Applications. On Windows, they work for copies installed with the installer. The update downloads in the background and people choose when to restart. If they quit first, it installs then. Other builds show **Download update**, which opens the release page.
 
-The Windows installer is unsigned until a Windows code signing certificate is available, so SmartScreen warns on first install. An Apple certificate cannot sign it. Install, update and uninstall still need a test on a Windows computer.
+The Windows installer is unsigned until a Windows code signing certificate is available, so SmartScreen warns on first install. An Apple certificate cannot sign it.
 
 | Variable                           | Purpose                                                                                         |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -181,9 +184,9 @@ The main process writes incoming synthesized audio to a temporary file under the
 
 Normal replies and Read aloud animate the visible avatar. Until the motion model is ready, or if it cannot start, the lips still follow the sound.
 
-The build copies VTuberAI’s distilled audio encoder, motion generator, style presets and streaming runtime from `animation/`. It bundles `animation/render/retarget.ts` and its blendshape helpers. `engine/` holds the parts of the VTubify engine that the app uses, without its Live2D exporter. The motion models are ZeroWeight AI's own. Check the license of any new third-party dependency before release.
+The build copies VTuberAI’s distilled audio encoder, motion generator, style and style presets from `animation/checkpoints/` and compiles `animation/worker/`. It bundles `animation/render/retarget.ts` and its blendshape helpers. `engine/` holds the parts of the VTubify engine that the app uses, without its Live2D exporter. The motion models are ZeroWeight AI's own. Check the license of any new third-party dependency before release.
 
-- `motion_worker.py` runs in the bundled Python runtime, separate from Hermes. It uses the neutral talking preset, two intra-op threads and one inter-op thread per sequential ONNX session. Both sessions must report only CPUExecutionProvider. ONNX telemetry is disabled. WebGL2 still draws the avatar.
+- `animation/worker/` is a small Rust program that runs the models with onnxruntime 1.23.2, the last release with Intel Mac builds. It matches the original Python to within 0.00001 on the uncompressed models. It uses two intra-op threads and one inter-op thread per sequential ONNX session. Both sessions must report only CPUExecutionProvider. ONNX telemetry is disabled. WebGL2 still draws the avatar.
 - `ui/motion.mjs` sends short windows of scheduled speech samples through private IPC. The worker resamples to 16 kHz and returns 25 fps frames with 52 blendshapes, quaternion and translation. No microphone, camera, provider credentials or transcript enter this worker. Audio and generated frames stay in memory.
 - `motion.cjs` maps finalized and provisional frames into OAC parameters with a rolling three-second history. Frames follow the output clock and scheduled buffer boundaries. Early previews cover model lookahead. If frames are unavailable, the mouth keeps moving with the sound without waiting for inference.
 - `ui/lips.mjs` shapes the mouth from three sources. Loudness opens and closes it, vowel color in the audio makes it wide, open or round, and the motion model adds 15% of the opening and 30% of the shape, only while there is sound. ElevenLabs and Cartesia also send letter or word times, which refine the shape and close the lips on m, b and p.

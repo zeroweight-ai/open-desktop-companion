@@ -146,6 +146,8 @@ test("ChatGPT verifies signed identity, nonce, plan consent and visible model li
   const issuer = "https://auth.openai.com";
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     if (String(url).endsWith("/token")) {
+      if (scenario === "offline")
+        throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
       const id_token = await new SignJWT({
         nonce: scenario === "wrongNonce" ? "bad" : nonce,
       })
@@ -153,7 +155,7 @@ test("ChatGPT verifies signed identity, nonce, plan consent and visible model li
         .setSubject("fixture")
         .setIssuer(issuer)
         .setAudience("issued")
-        .setExpirationTime("1m")
+        .setExpirationTime(scenario === "expired" ? "-1m" : "1m")
         .sign(privateKey);
       return Response.json({
         access_token: "stub",
@@ -171,6 +173,8 @@ test("ChatGPT verifies signed identity, nonce, plan consent and visible model li
       return Response.json({ keys: [jwk] });
     assert.equal(url, "https://api.openai.com/v1/models");
     assert.equal(opts.headers.Authorization, "Bearer stub");
+    if (scenario === "refused") return new Response("", { status: 403 });
+    if (scenario === "noModels") return Response.json({ models: [] });
     return Response.json({
       models: [
         { visibility: "list", slug: "visible", display_name: "Model" },
@@ -198,6 +202,16 @@ test("ChatGPT verifies signed identity, nonce, plan consent and visible model li
     );
   const result = await login();
   assert.deepEqual(result.models, [{ name: "Model", slug: "visible" }]);
-  for (scenario of ["wrongNonce", "identityOnly"])
-    await assert.rejects(login());
+  // Each failure names its step, so a generic message never hides the cause.
+  for (const [name, failed, code] of [
+    ["wrongNonce", "service", "identity-nonce"],
+    ["identityOnly", "plan", "scope"],
+    ["expired", "clock", "identity-ERR_JWT_EXPIRED"],
+    ["offline", "network", "token-ECONNRESET"],
+    ["refused", "service", "models-403"],
+    ["noModels", "models", "models-none"],
+  ]) {
+    scenario = name;
+    await assert.rejects(login(), { failed, code });
+  }
 });

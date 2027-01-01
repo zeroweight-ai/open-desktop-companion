@@ -17,13 +17,40 @@ const random = () => randomBytes(32).toString("base64url");
 const issuer = "https://auth.openai.com",
   resource = "https://api.openai.com/v1";
 const direct = "chatgpt.tokens.use.direct";
+// Names the step that failed, so the app can say what went wrong. The code must
+// never hold anything private: people share it when they ask for help.
+function problem(step, error) {
+  if (error.failed) return error;
+  const detail = error.status || error.cause?.code || error.code || error.name;
+  const failed =
+    error.code === "ERR_JWT_EXPIRED" || error.claim === "nbf"
+      ? "clock"
+      : error.name === "TimeoutError" ||
+          error.code === "ERR_JWKS_TIMEOUT" ||
+          error.message === "fetch failed"
+        ? "network"
+        : "service";
+  return Object.assign(Error("Sign-in failed", { cause: error }), {
+    failed,
+    code: step + "-" + detail,
+  });
+}
+const stop = (failed, code) =>
+  Object.assign(Error("Sign-in failed"), { failed, code });
+const during = (step, work) =>
+  work.catch((error) => {
+    throw problem(step, error);
+  });
 async function json(url, opts = {}) {
   const response = await fetch(url, {
     redirect: "error",
     signal: AbortSignal.timeout(15000),
     ...opts,
   });
-  if (!response.ok) throw Error("Provider request failed");
+  if (!response.ok)
+    throw Object.assign(Error("Provider request failed"), {
+      status: response.status,
+    });
   return response.json();
 }
 const token = (params) =>
@@ -46,7 +73,12 @@ function authorize(provider, open, host, previous, signal) {
       if (error) reject(error);
       else resolve(result);
     }
-    const cancel = () => finish(Error("Canceled"));
+    const cancel = () =>
+      finish(
+        signal.reason?.name === "TimeoutError"
+          ? stop("timeout", "browser")
+          : Error("Canceled"),
+      );
     if (signal.aborted) return reject(Error("Canceled"));
     signal.addEventListener("abort", cancel, { once: true });
     server.once("error", finish);
@@ -122,7 +154,12 @@ function authorize(provider, open, host, previous, signal) {
               (previous && client !== previous.client)))
         ) {
           res.end("Sign-in declined. Return to ZeroWeight AI.");
-          return finish(Error("Denied"));
+          return finish(
+            Object.assign(Error("Denied"), {
+              failed: q.get("error") === "access_denied" ? "denied" : "service",
+              code: "callback",
+            }),
+          );
         }
         res.end(
           "Return to ZeroWeight AI to finish connecting. You can close this tab.",
@@ -149,49 +186,60 @@ async function connect(provider, open, host, previous, signal) {
   );
   signal.throwIfAborted();
   if (provider === "OpenRouter") {
-    const { key } = await json("https://openrouter.ai/api/v1/auth/keys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        code: grant.code,
-        code_verifier: grant.code_verifier,
-        code_challenge_method: "S256",
+    const { key } = await during(
+      "token",
+      json("https://openrouter.ai/api/v1/auth/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: grant.code,
+          code_verifier: grant.code_verifier,
+          code_challenge_method: "S256",
+        }),
       }),
-    });
-    if (!key) throw Error();
+    );
+    if (!key) throw stop("service", "token-empty");
     return { access_token: key };
   }
-  const t = await token({
-    ...grant,
-    client_id: client,
-    grant_type: "authorization_code",
-  });
+  const t = await during(
+    "token",
+    token({ ...grant, client_id: client, grant_type: "authorization_code" }),
+  );
   const { jwtVerify, createRemoteJWKSet } = await import("jose");
-  const discovery = await json(issuer + "/.well-known/openid-configuration");
+  const discovery = await during(
+    "discovery",
+    json(issuer + "/.well-known/openid-configuration"),
+  );
   if (
     discovery.issuer !== issuer ||
     new URL(discovery.jwks_uri).protocol !== "https:"
   )
-    throw Error();
-  const { payload } = await jwtVerify(
-    t.id_token,
-    createRemoteJWKSet(new URL(discovery.jwks_uri)),
-    { issuer, audience: client, requiredClaims: ["exp", "sub"] },
+    throw stop("service", "discovery-invalid");
+  const { payload } = await during(
+    "identity",
+    jwtVerify(t.id_token, createRemoteJWKSet(new URL(discovery.jwks_uri)), {
+      issuer,
+      audience: client,
+      requiredClaims: ["exp", "sub"],
+      clockTolerance: 5,
+    }),
   );
-  if (
-    payload.nonce !== nonce ||
-    (previous && previous.sub !== payload.sub) ||
-    !t.access_token ||
-    !t.scope?.split(" ").includes(direct)
-  )
-    throw Error();
-  const catalog = await json(resource + "/models", {
-    headers: { Authorization: "Bearer " + t.access_token },
-  });
+  if (payload.nonce !== nonce) throw stop("service", "identity-nonce");
+  if (previous && previous.sub !== payload.sub)
+    throw stop("account", "identity-account");
+  if (!t.access_token) throw stop("service", "token-empty");
+  if (!t.scope?.split(" ").includes(direct)) throw stop("plan", "scope");
+  const catalog = await during(
+    "models",
+    json(resource + "/models", {
+      headers: { Authorization: "Bearer " + t.access_token },
+    }),
+  );
+  if (!Array.isArray(catalog.models)) throw stop("service", "models-invalid");
   const models = catalog.models
     .filter((m) => m.visibility === "list")
     .map((m) => ({ name: m.display_name, slug: m.slug }));
-  if (!models.length) throw Error();
+  if (!models.length) throw stop("models", "models-none");
   return {
     ...t,
     client,

@@ -1,7 +1,7 @@
 const fs = require("node:fs"),
   path = require("node:path");
 const { safeStorage, shell } = require("electron");
-const { AsyncEntry } = require("@napi-rs/keyring");
+const keyFile = require("./keyfile.cjs");
 const auth = require("./auth.cjs");
 const checkKey = require("./keycheck.cjs");
 const providers = [
@@ -15,23 +15,31 @@ const providers = [
   "Gemini",
 ];
 const accounts = ["OpenAI", "OpenRouter"];
-const entry = (p) => {
-  if (!providers.includes(p)) throw Error();
-  return new AsyncEntry("ZeroWeight Desktop", p);
-};
+// The macOS Keychain can ask for the computer password, which this app must never
+// do. There, secrets are in files that only this user can open. Windows encrypts
+// them without asking.
+const mac = process.platform === "darwin";
 module.exports = function connections(home, smoke) {
-  const file = path.join(home, "connections.bin");
+  const file = path.join(home, mac ? "accounts.json" : "connections.bin");
+  const keys = mac && keyFile(path.join(home, "keys.json"));
+  const seal = (text) => (mac ? text : safeStorage.encryptString(text));
+  const unseal = (data) =>
+    mac ? data.toString() : safeStorage.decryptString(data);
+  const entry = (p) => {
+    if (!providers.includes(p)) throw Error();
+    if (mac) return keys(p);
+    const { AsyncEntry } = require("@napi-rs/keyring");
+    return new AsyncEntry("ZeroWeight Desktop", p);
+  };
   let saved, attempt, refreshing;
   const read = () =>
     (saved ??= fs.existsSync(file)
-      ? JSON.parse(safeStorage.decryptString(fs.readFileSync(file)))
+      ? JSON.parse(unseal(fs.readFileSync(file)))
       : { host: auth.hostId() });
   function write(next) {
-    fs.writeFileSync(
-      file + ".tmp",
-      safeStorage.encryptString(JSON.stringify(next)),
-      { mode: 0o600 },
-    );
+    fs.writeFileSync(file + ".tmp", seal(JSON.stringify(next)), {
+      mode: 0o600,
+    });
     fs.renameSync(file + ".tmp", file);
     saved = next;
   }
@@ -122,8 +130,13 @@ module.exports = function connections(home, smoke) {
         }
       }
       return await status();
-    } catch {
-      return false;
+    } catch (error) {
+      if (kind !== "connect") return false;
+      if (error.failed) return { failed: error.failed, code: error.code };
+      // File errors have a path. Anything else gets the general message.
+      return error.path
+        ? { failed: "save", code: "save-" + error.code }
+        : { failed: "other", code: error.name };
     }
   }
   return { key, action, cancel, entry };

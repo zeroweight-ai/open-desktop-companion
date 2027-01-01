@@ -1036,6 +1036,10 @@ function showQuestion({ kind, value, token }) {
   dialog.showModal();
 }
 let smokeStage = "typed";
+function enterStage(name) {
+  smokeStage = name;
+  console.log("Stage", name);
+}
 bridge.on((kind, v) => {
   if (state.smoke && kind === "motionProbe") {
     // Exercise real Web Audio scheduling and model inference without audible test noise.
@@ -1050,7 +1054,7 @@ bridge.on((kind, v) => {
       if (!/^•{16}$/.test($("secret").value)) throw Error("Saved key display");
     }
     prefs.close();
-    smokeStage = "hiding";
+    enterStage("hiding");
     $("speaker").click();
   }
   if (kind === "avatarVisible" && v !== avatarVisible) {
@@ -1064,16 +1068,16 @@ bridge.on((kind, v) => {
     updateSpeaker();
     if (state.smoke && smokeStage === "hiding" && !v) {
       if (audio.out) throw Error("Hidden playback");
-      smokeStage = "hidden";
+      enterStage("hidden");
       submit("Silent turn", "text");
     } else if (state.smoke && smokeStage === "showing" && v) {
-      smokeStage = "nod";
+      enterStage("nod");
       submit("đâu gật đi", "text");
       speakTurn = false;
     }
   }
   if (state.smoke && kind === "singleNod" && smokeStage === "nod") {
-    smokeStage = "voice";
+    enterStage("voice");
     switchMode("talk");
     audio.ui.listening(true);
     bridge.send("handsFree", true);
@@ -1236,7 +1240,7 @@ bridge.on((kind, v) => {
         }
         if (smokeStage === "hidden") {
           if (audio.out) throw Error("Hidden avatar spoke");
-          smokeStage = "showing";
+          enterStage("showing");
           $("speaker").click();
         } else {
           if (!audio.out?.finished || audio.out.report)

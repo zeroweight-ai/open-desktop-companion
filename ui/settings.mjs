@@ -1,5 +1,6 @@
 import { characterEditor } from "./characters.mjs";
 import { confirmAction } from "./confirm.mjs";
+import { signInProblem } from "./signin.mjs";
 import {
   accounts,
   isConnected,
@@ -311,14 +312,10 @@ export function setup({ state, current, apply, audio, speechSettings }) {
     const result = await ask(kind, p).catch(() => false);
     if (attempt !== version) return;
     lock(false);
-    if (result) {
-      state.connections = result;
-    }
+    const done = result && !result.failed;
+    if (done) state.connections = result;
     draw();
-    if (!result)
-      error(
-        "Sign-in didn’t finish. Nothing was changed, so you can try again.",
-      );
+    if (!done) error("Sign-in didn’t finish. " + signInProblem(result));
   }
   $("connect").onclick = () =>
     change(connected(edit, tab) ? "disconnect" : "connect");

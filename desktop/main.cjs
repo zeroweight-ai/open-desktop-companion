@@ -440,6 +440,14 @@ function open(settings = false) {
   send(settings ? "settings" : "focus");
 }
 let loadedCharacter;
+// macOS sends show and hide events late, and merges quick changes into one, so
+// this goes by the window itself.
+function reportAvatar() {
+  const visible = avatar.isVisible();
+  if (!visible) motion.cancel();
+  pose("visible", visible);
+  send("avatarVisible", visible);
+}
 function load() {
   loadedCharacter = character;
   plate = undefined;
@@ -923,7 +931,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       else if (!panel.isFullScreen()) resize(previous.bounds);
       if (previous.restoreAvatar && !avatar.isVisible()) avatar.showInactive();
       settingsLayout = null;
-      send("avatarVisible", avatar.isVisible());
+      reportAvatar();
     }
   }
   if (kind === "link" && typeof v === "string" && URL.canParse(v)) {
@@ -1014,6 +1022,7 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       place();
       avatar.showInactive();
     } else avatar.hide();
+    reportAvatar();
   }
   if (
     kind === "radio" &&
@@ -1449,11 +1458,7 @@ else
     });
     for (const event of ["hide", "show"])
       avatar.on(event, () => {
-        if (settingsLayout) return;
-        const visible = event === "show";
-        if (!visible) motion.cancel();
-        pose("visible", visible);
-        send("avatarVisible", visible);
+        if (!settingsLayout) reportAvatar();
       });
 
     const logo = nativeImage.createFromPath(
@@ -1486,5 +1491,10 @@ else
     avatar.on("hide", closeBubble);
     if (!smoke) setInterval(() => void outreach.tick(), 60000);
     if (app.isPackaged && !smoke) updates.start();
-    if (smoke) setTimeout(() => app.exit(1), 50000);
+    // An Intel build runs slower on Apple Silicon.
+    if (smoke)
+      setTimeout(
+        () => app.exit(1),
+        app.runningUnderARM64Translation ? 120000 : 50000,
+      );
   });

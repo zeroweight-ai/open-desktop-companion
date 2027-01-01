@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { execFileSync as run } from "node:child_process";
 import { build } from "esbuild";
+import { motion } from "./motion.mjs";
+import { agentLock } from "./parts.mjs";
 const rev = "7927b03e7f8790966cdc82a7cc921fbb63342622";
 const animation = path.resolve(process.env.ZW_ANIMATION_DIR || "animation");
 const models = path.resolve(process.env.ZW_MODELS_DIR || "models");
@@ -83,30 +85,10 @@ if (
   rev
 )
   throw Error("Unexpected Hermes revision");
-if (process.argv.includes("--setup")) {
-  run(
-    "uv",
-    [
-      "pip",
-      "install",
-      "--target",
-      ".build/motion-deps",
-      "--python",
-      source + exe,
-      "-r",
-      "workers/motion-requirements.txt",
-    ],
-    { stdio: "inherit" },
-  );
-}
-if (
-  process.argv.includes("--setup") ||
-  !fs.existsSync("dist/motion-deps/onnxruntime")
-)
-  cp(".build/motion-deps", "dist/motion-deps");
-cp("workers/motion_worker.py", "dist/motion_worker.py");
-for (const file of ["__init__.py", "runtime.py", "frames.py", "face_motion.py"])
-  cp(path.join(animation, "motion", file), "dist/motion/" + file);
+// Left by builds that ran the motion models in Python.
+for (const old of ["motion", "motion-deps", "motion_worker.py"])
+  fs.rmSync("dist/" + old, { recursive: true, force: true });
+cp(await motion(process.platform + "-" + process.arch), "dist/motion");
 const bundle = "checkpoints/";
 // Left by builds that kept the models one folder deeper.
 fs.rmSync("dist/checkpoints/motion_generator", {
@@ -138,29 +120,8 @@ await build({
   platform: "node",
   external: ["electron"],
 });
-// Export Hermes's resolved core set, including its dependency overrides.
 if (process.argv.includes("--setup")) {
-  run(
-    "uvx",
-    [
-      "--from",
-      "uv@0.13.16",
-      "uv",
-      "export",
-      "--project",
-      ".build/hermes",
-      "--frozen",
-      "--no-dev",
-      "--no-default-groups",
-      "--no-emit-project",
-      "--extra",
-      "anthropic",
-      "--quiet",
-      "--output-file",
-      ".build/agent-lock.txt",
-    ],
-    { stdio: "inherit" },
-  );
+  await agentLock();
   run(
     "uv",
     [
