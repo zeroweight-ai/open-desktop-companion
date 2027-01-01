@@ -44,19 +44,18 @@ const releaseOf = (name) => {
 const other = targets.filter((name) => name !== target);
 const keep = other.some((name) => releaseOf(name) === version);
 // Websites link to these names, which stay the same in every release.
-const fixed = {
+const installers = {
   "darwin-arm64": "ZeroWeight-Mac-Apple-Silicon.dmg",
   "darwin-x64": "ZeroWeight-Mac-Intel.dmg",
   "win32-x64": "ZeroWeight-Windows.exe",
-}[target];
+};
+const installer = installers[target];
 const belongs = (file) =>
-  file === fixed ||
+  file === installer ||
+  file === feedName(target) ||
   (mac
-    ? (/\.(dmg|zip)$/.test(file) && file.includes("-" + arch + ".")) ||
-      file === feedName(target)
-    : /\.(exe|blockmap)$/.test(file) ||
-      file === "latest.yml" ||
-      file === feedName(target));
+    ? file.endsWith("-" + target + ".zip")
+    : /\.(exe|blockmap)$/.test(file) || file === "latest.yml");
 for (const file of fs.readdirSync(out))
   if (!keep || belongs(file)) fs.rmSync(path.join(out, file));
 
@@ -82,7 +81,7 @@ if (mac) {
   ]);
   // Dragging out of a DMG matters: macOS runs an app opened from Downloads from
   // a read-only copy, which cannot update itself.
-  const dmg = path.join(out, `ZeroWeight-${version}-${arch}.dmg`);
+  const dmg = path.join(out, installer);
   const disk = fs.mkdtempSync(path.resolve(".build/dmg-"));
   try {
     execFileSync("cp", ["-Rc", app, disk]);
@@ -121,7 +120,7 @@ if (mac) {
     );
 } else {
   const { build, Platform, Arch } = await import("electron-builder");
-  update = `ZeroWeight-Setup-${version}-${arch}.exe`;
+  update = installer;
   const work = path.resolve(".build/installer");
   fs.rmSync(work, { recursive: true, force: true });
   await build({
@@ -150,12 +149,6 @@ if (mac) {
   fs.rmSync(work, { recursive: true, force: true });
 }
 
-// Copied last, so it includes the notarization ticket.
-fs.copyFileSync(
-  path.join(out, mac ? `ZeroWeight-${version}-${arch}.dmg` : update),
-  path.join(out, fixed),
-  fs.constants.COPYFILE_FICLONE,
-);
 fs.writeFileSync(
   path.join(out, feedName(target)),
   JSON.stringify(
@@ -180,8 +173,8 @@ fs.writeFileSync(
 console.log("Built in " + out + ":\n  " + fs.readdirSync(out).join("\n  "));
 // Every app reads the latest release, so one without its files stops updates.
 const missing = targets.filter((name) => releaseOf(name) !== version);
-const unready = ["arm64", "x64"].filter((name) => {
-  const disk = path.join(out, `ZeroWeight-${version}-${name}.dmg`);
+const unready = ["darwin-arm64", "darwin-x64"].filter((name) => {
+  const disk = path.join(out, installers[name]);
   try {
     execFileSync("xcrun", ["stapler", "validate", disk], { stdio: "ignore" });
   } catch {

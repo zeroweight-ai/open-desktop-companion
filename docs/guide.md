@@ -145,14 +145,13 @@ The app checks for a new version 10 seconds after launch and every six hours. Pe
 2. On an Apple Silicon Mac, run `npm run release`, `npm run release:intel` and `npm run release:win`. All three are built on that Mac. Nothing is uploaded.
 3. Upload every file in `release/updates` to one GitHub release and mark it as the latest. The script prints the command once all three are present and both macOS DMGs are notarized. A release without one platform's files stops update checks on that platform.
 
-| File                                             | Purpose                                                              |
-| ------------------------------------------------ | -------------------------------------------------------------------- |
-| `ZeroWeight-<version>-arm64.dmg`                 | First install on macOS                                               |
-| `ZeroWeight-<version>-*.zip`                     | macOS update                                                         |
-| `ZeroWeight-Setup-<version>-x64.exe`             | First install and update on Windows, with a `.blockmap` file         |
-| `ZeroWeight-Mac-*.dmg`, `ZeroWeight-Windows.exe` | The same installers under names that never change, for website links |
-| `latest.yml`                                     | Hash that the Windows updater checks before installing               |
-| `update-<platform>-<arch>.json`                  | Version that the app checks                                          |
+| File                            | Purpose                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `ZeroWeight-Mac-*.dmg`          | First install on macOS. Installer names never change, so website links keep working |
+| `ZeroWeight-<version>-*.zip`    | macOS update                                                                        |
+| `ZeroWeight-Windows.exe`        | First install and update on Windows. Its `.blockmap` makes later updates smaller    |
+| `latest.yml`                    | Hash that the Windows updater checks before installing                              |
+| `update-<platform>-<arch>.json` | Version that the app checks                                                         |
 
 On macOS, automatic installs work only when both the installed app and the update are signed with the same Developer ID. The app must be in a writable folder such as Applications. On Windows, they work for copies installed with the installer. The update downloads in the background and people choose when to restart. If they quit first, it installs then. Other builds show **Download update**, which opens the release page.
 

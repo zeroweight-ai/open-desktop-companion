@@ -30,8 +30,8 @@ jobs:
         with:
           name: windows-installer
           path: |
-            release/updates/ZeroWeight-Setup-*.exe
-            release/updates/ZeroWeight-Setup-*.exe.blockmap
+            release/updates/ZeroWeight-Windows.exe
+            release/updates/ZeroWeight-Windows.exe.blockmap
             release/updates/latest.yml
             release/updates/update-win32-x64.json
           if-no-files-found: error
