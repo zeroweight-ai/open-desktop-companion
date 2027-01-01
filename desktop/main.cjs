@@ -62,6 +62,7 @@ if (!smoke && fs.existsSync(file)) {
   }
 }
 const legacy = require("./legacy.cjs");
+const localFile = require("./files.cjs");
 legacy.retire(state);
 state.settings.characters = legacy.refresh(
   profiles.upgrade(state.settings.characters),
@@ -940,6 +941,16 @@ ipcMain.on("event", ({ sender }, kind, v) => {
       shell
         .openExternal(url.href)
         .catch(() => send("notice", "Couldn’t open that link."));
+  }
+  // Show the file without opening it: a model wrote the link, and it may be a program.
+  if (kind === "file") {
+    const file = localFile(v, app.getPath("home"));
+    if (file) shell.showItemInFolder(file);
+    else
+      send(
+        "notice",
+        "Couldn’t find that file. It may have moved or been deleted.",
+      );
   }
   // Only these panes can be opened, and only by name.
   if (kind === "privacy" && Object.hasOwn(privacyPanes, v)) {

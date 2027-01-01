@@ -80,7 +80,8 @@ log.onclick = (event) => {
   const link = event.target.closest("a");
   if (link) {
     event.preventDefault();
-    bridge.send("link", link.href);
+    if (link.dataset.file) bridge.send("file", link.dataset.file);
+    else bridge.send("link", link.href);
   }
 };
 const privateBook = () => chats.initialize({}, s.character);
