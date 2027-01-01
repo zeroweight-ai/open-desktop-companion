@@ -140,6 +140,7 @@ export function characterEditor({
       : "mark.png";
     $("profileFilename").textContent =
       draft.filename || (key ? "Built in" : "Choose an .oac file up to 100 MB");
+    $("makeAvatar").hidden = !!key;
     $("applyProfile").disabled = false;
     form.hidden = false;
     voices.open(draft.voice);
@@ -148,6 +149,10 @@ export function characterEditor({
     $("profileTitle").focus();
   }
   $("addCharacter").onclick = () => edit();
+  $("makeAvatar").onclick = (event) => {
+    event.preventDefault();
+    window.zw.send("link", "https://app.vtubify.com");
+  };
   file.onchange = async () => {
     const selected = file.files[0];
     if (!selected) return;

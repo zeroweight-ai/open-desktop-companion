@@ -1848,7 +1848,8 @@ dialog p {
 #browser p {
   margin: 0 0 16px;
 }
-#credentials a {
+#credentials a,
+#makeAvatar {
   display: inline-block;
   margin-top: 8px;
   font-size: 14px;

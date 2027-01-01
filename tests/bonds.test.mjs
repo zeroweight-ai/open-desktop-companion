@@ -134,6 +134,7 @@ test("every character shares the hidden app knowledge, in a cacheable order", ()
   );
   for (const { stable } of prompts) {
     assert.match(stable, /free and open source/);
+    assert.match(stable, /VTubify as one option/);
     assert.match(stable, /- Nova\n/);
     assert.equal(
       stable.split("# WHO YOU ARE")[0],
@@ -146,6 +147,7 @@ test("every character shares the hidden app knowledge, in a cacheable order", ()
   assert.equal(hidden.bond, "");
   assert.doesNotMatch(hidden.stable, /\[remember/, "private keeps no notes");
   assert.match(companion.guide(), /^# ZeroWeight AI desktop app/);
+  assert.match(companion.guide(), /https:\/\/app\.vtubify\.com/);
   for (const { at, name } of bonds.levels.slice(1))
     assert.ok(companion.guide().includes(`${name} (${at})`), name);
 });
