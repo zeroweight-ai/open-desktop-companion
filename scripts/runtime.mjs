@@ -44,9 +44,10 @@ const keyring =
   JSON.parse(fs.readFileSync("package-lock.json")).packages[
     "node_modules/@napi-rs/keyring-" + system.keyring
   ];
-// uv calls every 64-bit Intel processor x86_64, but Python on Windows says AMD64.
+// Python on Windows calls 64-bit Intel processors AMD64. So does uv 0.14, but uv
+// 0.9 says x86_64. Accept both, or libraries go missing.
 const lock = (await agentLock())
-  .replaceAll("== 'AMD64'", "== 'x86_64'")
+  .replaceAll("== 'AMD64'", "in 'AMD64 x86_64'")
   .replaceAll("in 'AMD64 x86'", "in 'AMD64 x86_64 x86'");
 const deps = ["ruamel.yaml==0.18.16", "certifi==2026.10.19"];
 
