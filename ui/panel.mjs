@@ -962,26 +962,52 @@ $("replayTour").onclick = () => {
 };
 let dismissedUpdate;
 function showUpdate(update) {
-  const { status, version, current: installed } = update;
+  const { status, version, current: installed, percent } = update;
   const text = {
     checking: "Checking…",
     current: "You’re up to date",
-    downloading: "Downloading version " + version + "…",
+    // Checking the finished download can take half a minute.
+    downloading:
+      (percent === 100 ? "Preparing version " : "Downloading version ") +
+      version +
+      "…",
     ready: "Version " + version + " is ready to install",
     available: "Version " + version + " is available",
+    stopped: "The update stopped downloading. Check your internet.",
     failed: "Couldn’t check for updates. Try again later.",
   }[status];
-  const usable = ["ready", "available"].includes(status);
-  const action = status === "ready" ? "Restart to update" : "Download update";
+  const loading = status === "downloading";
+  const usable = ["ready", "available", "stopped"].includes(status);
+  const action = {
+    ready: "Restart to update",
+    available: "Download update",
+    stopped: "Try again",
+  }[status];
+  const act = () =>
+    bridge.ask("update", usable && status !== "stopped" ? "install" : "check");
+  const amount = percent === undefined ? "" : percent + "%";
   $("version").textContent = installed;
-  $("updateStatus").textContent = text || "";
+  // Screen readers announce changed text, so leave the same words alone.
+  const write = (node, value) => {
+    if (node.textContent !== value) node.textContent = value;
+  };
+  write($("updateStatus"), text || "");
+  $("updateAmount").textContent = loading ? amount : "";
   $("checkUpdate").textContent = usable ? action : "Check for updates";
-  $("checkUpdate").onclick = () =>
-    bridge.ask("update", usable ? "install" : "check");
-  $("update").hidden = !usable || dismissedUpdate === status + version;
-  $("update").querySelector("span").textContent = text || "";
-  $("installUpdate").textContent = action;
-  $("installUpdate").onclick = () => bridge.ask("update", "install");
+  $("checkUpdate").hidden = loading;
+  $("checkUpdate").onclick = act;
+  $("update").hidden =
+    !(usable || loading) || dismissedUpdate === status + version;
+  write($("update").querySelector("span"), text || "");
+  $("updateProgress").hidden = $("updatePercent").hidden = !loading;
+  // Without a value the bar shows that the size is not known yet.
+  if (percent === undefined) $("updateProgress").removeAttribute("value");
+  else $("updateProgress").value = percent;
+  $("updatePercent").textContent = amount;
+  $("installUpdate").hidden = loading;
+  $("installUpdate").textContent = action || "";
+  $("installUpdate").onclick = act;
+  $("laterUpdate").textContent = loading ? "Hide" : "Later";
   $("laterUpdate").onclick = () => {
     dismissedUpdate = status + version;
     $("update").hidden = true;
@@ -2155,6 +2181,14 @@ if (state.smoke) {
     $("setupLater").click();
     if (mode !== "text" || $("composer").hidden)
       throw Error("Stuck in Talk without a microphone");
+    const progress = { status: "downloading", version: "9.9.9" };
+    showUpdate({ ...progress, current: "0.0.0", percent: 42 });
+    if ($("update").hidden || !$("installUpdate").hidden)
+      throw Error("Update progress");
+    await bridge.ask("preview", "update-progress");
+    $("laterUpdate").click();
+    showUpdate({ ...progress, current: "0.0.0", percent: 43 });
+    if (!$("update").hidden) throw Error("Hidden progress came back");
     showUpdate({ status: "ready", version: "9.9.9", current: "0.0.0" });
     await bridge.ask("preview", "update");
     $("laterUpdate").click();

@@ -724,6 +724,25 @@ header {
   width: 32px;
   height: 32px;
 }
+#updateProgress {
+  flex: 0 1 160px;
+  height: 12px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--paper);
+  border: 2px solid var(--edge);
+  border-radius: 6px;
+}
+#updateProgress::-webkit-progress-bar {
+  background: transparent;
+}
+#updateProgress::-webkit-progress-value {
+  background: var(--active);
+}
+#updatePercent {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
 .bar {
   display: flex;
   flex-wrap: wrap;

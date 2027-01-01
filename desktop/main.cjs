@@ -35,6 +35,7 @@ const bonds = require("./bonds.cjs");
 const reach = require("./reach.cjs");
 const companion = require("./companion.cjs");
 const updater = require("./updater.cjs");
+const macUpdater = require("./mac-updater.cjs");
 const smoke = process.argv.includes("--smoke");
 if (smoke)
   app.setPath(
@@ -191,7 +192,12 @@ function signed() {
 }
 function installer() {
   if (process.platform !== "win32")
-    return signed() ? require("electron").autoUpdater : null;
+    return signed()
+      ? macUpdater(
+          require("electron").autoUpdater,
+          path.join(home, "update-download"),
+        )
+      : null;
   // Only the installed copy has an uninstaller. A copied folder cannot update.
   const folder = path.dirname(process.execPath);
   const installed = fs.existsSync(
@@ -201,6 +207,7 @@ function installer() {
   const { autoUpdater } = require("../dist/windows-updater.cjs");
   return updater.windows(autoUpdater, release.updates.feed);
 }
+let shownUpdate;
 const updates = updater({
   version: release.version,
   feed:
@@ -219,7 +226,9 @@ const updates = updater({
   },
   notify(value) {
     send("updater", value);
-    tray?.setContextMenu(menu());
+    // Progress changes often, and a new menu would close an open one.
+    if (value.status !== shownUpdate) tray?.setContextMenu(menu());
+    shownUpdate = value.status;
   },
 });
 const options = {

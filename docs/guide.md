@@ -153,7 +153,7 @@ The app checks for a new version 10 seconds after launch and every six hours. Pe
 | `latest.yml`                    | Hash that the Windows updater checks before installing                              |
 | `update-<platform>-<arch>.json` | Version that the app checks                                                         |
 
-On macOS, automatic installs work only when both the installed app and the update are signed with the same Developer ID. The app must be in a writable folder such as Applications. On Windows, they work for copies installed with the installer. The update downloads in the background and people choose when to restart. If they quit first, it installs then. Other builds show **Download update**, which opens the release page.
+On macOS, automatic installs work only when both the installed app and the update are signed with the same Developer ID. The app must be in a writable folder such as Applications. On Windows, they work for copies installed with the installer. The update downloads in the background with its progress shown above the chat and in Settings, and people choose when to restart. On macOS, a download that stops partway continues from there next time. Each system deletes the old version when the new one is installed. Windows also keeps one copy of the latest installer, which the next update replaces. If they quit first, it installs then. Other builds show **Download update**, which opens the release page.
 
 The Windows installer is unsigned until a Windows code signing certificate is available, so SmartScreen warns on first install. An Apple certificate cannot sign it.
 

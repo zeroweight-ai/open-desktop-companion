@@ -27,13 +27,23 @@ module.exports = function updater({
   let canInstall = !!installer,
     checking,
     timers = [];
-  function set(status, next) {
+  function set(status, next, percent) {
     state = { status, current: version, version: next };
+    if (percent !== undefined) state.percent = percent;
     notify(state);
     return state;
   }
   if (installer) {
     installer.on("update-downloaded", () => set("ready", state.version));
+    installer.on("progress", (value) => {
+      const percent = Math.min(100, Math.floor(value));
+      if (state.status === "downloading" && percent !== state.percent)
+        set("downloading", state.version, percent);
+    });
+    // A later check continues the same download.
+    installer.on("interrupted", () => {
+      if (state.status === "downloading") set("stopped", state.version);
+    });
     // The feed promised a version that the installer cannot see.
     installer.on("update-not-available", () => {
       if (state.status === "downloading") set("available", state.version);
@@ -55,15 +65,18 @@ module.exports = function updater({
       if (!response.ok) throw Error();
       const next = (await response.json()).currentRelease;
       if (typeof next !== "string") throw Error();
-      if (!newer(next, version)) return set("current");
+      if (!newer(next, version)) {
+        installer?.clean?.();
+        return set("current");
+      }
       if (!canInstall) return set("available", next);
       set("downloading", next);
       installer.setFeedURL({ url: feed, serverType: "json" });
       installer.checkForUpdates();
       return state;
     } catch {
-      return previous.status === "available"
-        ? set("available", previous.version)
+      return ["available", "stopped"].includes(previous.status)
+        ? set(previous.status, previous.version)
         : set("failed");
     }
   }
@@ -86,6 +99,7 @@ module.exports = function updater({
     },
     stop() {
       for (const timer of timers) clearTimeout(timer);
+      installer?.stop?.();
     },
   };
 };
@@ -98,7 +112,10 @@ module.exports.windows = function windows(updater, base) {
   updater.disableWebInstaller = true;
   updater.logger = null;
   return {
-    on: (event, listener) => updater.on(event, listener),
+    on: (event, listener) =>
+      event === "progress"
+        ? updater.on("download-progress", ({ percent }) => listener(percent))
+        : updater.on(event, listener),
     setFeedURL: () => updater.setFeedURL({ provider: "generic", url: base }),
     // Failures also arrive as "error" events.
     checkForUpdates: () =>

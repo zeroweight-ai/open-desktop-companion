@@ -189,6 +189,12 @@
       </section>
       <div id="update" class="bar" role="status" hidden>
         <span></span>
+        <progress
+          id="updateProgress"
+          max="100"
+          aria-label="Update download"
+        ></progress>
+        <span id="updatePercent" aria-hidden="true"></span>
         <button id="installUpdate" class="primary"></button>
         <button id="laterUpdate">Later</button>
       </div>
@@ -568,7 +574,8 @@
                 <div>
                   <span
                     >Version <span id="version"></span
-                    ><small id="updateStatus" role="status"></small></span
+                    ><small id="updateStatus" role="status"></small
+                    ><small id="updateAmount"></small></span
                   ><button type="button" id="checkUpdate">
                     Check for updates
                   </button>
